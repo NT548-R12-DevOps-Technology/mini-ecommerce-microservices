@@ -19,6 +19,10 @@ env:
   DOCKERHUB_USER: tienphatng237
   PROJECT: mini-ecommerce
 
+  GITOPS_REPO: NT548-R12-DevOps-Technology/kubernetes-hub
+  GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
+  GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/dev/kustomization.yaml' }}
+
   TRIVY_SEVERITY: HIGH,CRITICAL
   TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
   SNYK_SEVERITY: high
@@ -424,11 +428,81 @@ jobs:
           docker push "${IMAGE_BASE}:latest"
 
   # =========================================
-  # 4. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
+  # 4. GITOPS UPDATE (SERIALIZED)
+  # =========================================
+  gitops-update:
+    name: GitOps Update (dev)
+    needs: [detect-changes, service-pipeline]
+    if: |
+      github.event_name != 'pull_request' &&
+      needs.detect-changes.outputs.any_service == 'true' &&
+      needs.service-pipeline.result == 'success'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gitops-${{ env.GITOPS_BRANCH }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          ref: ${{ env.GITOPS_BRANCH }}
+          path: kubernetes-hub
+
+      - name: Update image tags in kustomization.yaml
+        env:
+          SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          cd kubernetes-hub
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          services = json.loads(os.environ["SERVICES_JSON"])
+          dockerhub_user = os.environ["DOCKERHUB_USER"]
+          project = os.environ["PROJECT"]
+          image_tag = os.environ["IMAGE_TAG"]
+          kustomization_path = os.environ["GITOPS_KUSTOMIZATION_PATH"]
+
+          for svc in services:
+              image_name = f"{dockerhub_user}/{project}-{svc['image']}"
+              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
+              subprocess.run(
+                  ["yq", "e", "-i", expr, kustomization_path],
+                  check=True,
+              )
+          PY
+
+          if git diff --quiet; then
+            echo "No GitOps changes to commit."
+            exit 0
+          fi
+
+          git add "${GITOPS_KUSTOMIZATION_PATH}"
+          git commit -m "gitops(dev): update images to ${IMAGE_TAG}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${GITOPS_BRANCH}"
+            if git push origin "${GITOPS_BRANCH}"; then
+              echo "GitOps push succeeded on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), retrying..."
+            sleep 2
+          done
+          exit 1
+
+  # =========================================
+  # 5. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, contract-validation, service-pipeline]
+    needs: [detect-changes, contract-validation, service-pipeline, gitops-update]
     if: always() && (needs.detect-changes.outputs.any_service == 'true' || needs.detect-changes.outputs.build_contracts == 'true')
     runs-on: ubuntu-latest
     steps:
@@ -562,6 +636,7 @@ jobs:
           GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
           CONTRACT_RESULT: ${{ needs.contract-validation.result }}
           SERVICE_RESULT: ${{ needs.service-pipeline.result }}
+          GITOPS_RESULT: ${{ needs.gitops-update.result }}
           SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -571,16 +646,16 @@ jobs:
           fi
 
           OVERALL_STATUS="SUCCESS"
-          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ]; then
+          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${GITOPS_RESULT}" = "failure" ]; then
             OVERALL_STATUS="FAILURE"
-          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ]; then
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${GITOPS_RESULT}" = "cancelled" ]; then
             OVERALL_STATUS="CANCELLED"
           fi
 
-          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s\nLink: %s' \
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s | GitOps: %s\nLink: %s' \
             "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
             "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
-            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${BUILD_URL}")"
+            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${GITOPS_RESULT}" "${BUILD_URL}")"
 
           curl --fail --silent --show-error \
             --retry 3 \
