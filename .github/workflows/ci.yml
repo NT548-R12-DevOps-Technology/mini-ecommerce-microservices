@@ -23,7 +23,7 @@ env:
   TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
   SNYK_SEVERITY: high
 
-  SONAR_SCANNER_IMAGE: sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1
+  # SONAR_SCANNER_IMAGE: sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1
 
 jobs:
   # =========================================
@@ -165,7 +165,7 @@ jobs:
       always() &&
       needs.detect-changes.outputs.any_service == 'true' &&
       (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    runs-on: self-hosted
+    runs-on: ubuntu-latest # Đổi sang self-hosted khi bật runner trên máy SonarQube
     strategy:
       fail-fast: false
       matrix:
@@ -325,39 +325,39 @@ jobs:
           path: reports/snyk/*.json
           if-no-files-found: ignore
 
-      - name: SonarQube Analysis
-        continue-on-error: true
-        env:
-          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://10.0.23.10:9000' }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          if [ -z "${SONAR_TOKEN:-}" ]; then
-            echo "::warning::SONAR_TOKEN secret is not set; skipping SonarQube analysis."
-            exit 0
-          fi
-
-          PROJECT_KEY="${PROJECT}-${{ matrix.service.dir }}"
-          JAVA_BINARIES_ARG=""
-          if [ "${{ matrix.service.type }}" = "maven" ]; then
-            JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
-          fi
-
-          docker run --rm \
-            -e SONAR_HOST_URL \
-            -e SONAR_TOKEN \
-            -e SONAR_USER_HOME=/tmp/.sonar \
-            -v "$PWD/${{ matrix.service.dir }}:/usr/src:ro" \
-            "${SONAR_SCANNER_IMAGE}" \
-            -Dsonar.projectKey="${PROJECT_KEY}" \
-            -Dsonar.projectName="${PROJECT_KEY}" \
-            -Dsonar.projectVersion="${IMAGE_TAG}" \
-            -Dsonar.sources=. \
-            -Dsonar.sourceEncoding=UTF-8 \
-            -Dsonar.exclusions="target/**,node_modules/**,dist/**,build/**" \
-            -Dsonar.working.directory=/tmp/.scannerwork \
-            ${JAVA_BINARIES_ARG}
+      # - name: SonarQube Analysis
+      #   continue-on-error: true
+      #   env:
+      #     SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://10.0.23.10:9000' }}
+      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      #     IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+      #   run: |
+      #     set -euo pipefail
+      #     if [ -z "${SONAR_TOKEN:-}" ]; then
+      #       echo "::warning::SONAR_TOKEN secret is not set; skipping SonarQube analysis."
+      #       exit 0
+      #     fi
+      #
+      #     PROJECT_KEY="${PROJECT}-${{ matrix.service.dir }}"
+      #     JAVA_BINARIES_ARG=""
+      #     if [ "${{ matrix.service.type }}" = "maven" ]; then
+      #       JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
+      #     fi
+      #
+      #     docker run --rm \
+      #       -e SONAR_HOST_URL \
+      #       -e SONAR_TOKEN \
+      #       -e SONAR_USER_HOME=/tmp/.sonar \
+      #       -v "$PWD/${{ matrix.service.dir }}:/usr/src:ro" \
+      #       "${SONAR_SCANNER_IMAGE}" \
+      #       -Dsonar.projectKey="${PROJECT_KEY}" \
+      #       -Dsonar.projectName="${PROJECT_KEY}" \
+      #       -Dsonar.projectVersion="${IMAGE_TAG}" \
+      #       -Dsonar.sources=. \
+      #       -Dsonar.sourceEncoding=UTF-8 \
+      #       -Dsonar.exclusions="target/**,node_modules/**,dist/**,build/**" \
+      #       -Dsonar.working.directory=/tmp/.scannerwork \
+      #       ${JAVA_BINARIES_ARG}
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
