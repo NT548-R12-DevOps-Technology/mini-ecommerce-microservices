@@ -16,11 +16,7 @@ import java.util.Map;
 @Component
 public class GatewayErrorResponseWriter {
 
-    private final ObjectMapper objectMapper;
-
-    public GatewayErrorResponseWriter(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public Mono<Void> write(ServerWebExchange exchange, HttpStatus status, String code, String message) {
         if (exchange.getResponse().isCommitted()) {
