@@ -270,7 +270,7 @@ jobs:
 
       - name: Trivy Source Scan
         continue-on-error: true
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: fs
           scan-ref: ./${{ matrix.service.dir }}
@@ -283,7 +283,7 @@ jobs:
 
       - name: Trivy Image Scan
         continue-on-error: true
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: image
           image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ matrix.service.image }}:${{ needs.detect-changes.outputs.image_tag }}
