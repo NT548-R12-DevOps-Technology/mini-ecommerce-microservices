@@ -107,7 +107,7 @@ public class ProductService {
                 Sort.by(direction, normalizedSortBy)
         );
 
-        Specification<Product> spec = Specification.where(null);
+        Specification<Product> spec = Specification.unrestricted();
         if (name != null && !name.isBlank()) {
             String keyword = "%" + name.trim().toLowerCase(Locale.ROOT) + "%";
             spec = spec.and((root, query, cb) -> cb.like(cb.lower(root.get("name")), keyword));
