@@ -429,7 +429,7 @@ jobs:
   # 4. GITOPS UPDATE (SERIALIZED)
   # =========================================
   gitops-update:
-    name: GitOps Update (dev)
+    name: GitOps Update (stag)
     needs: [detect-changes, service-pipeline]
     if: |
       github.event_name != 'pull_request' &&
@@ -438,7 +438,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
-      GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/dev/kustomization.yaml' }}
+      GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/staging/kustomization.yaml' }}
     concurrency:
       group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}
       cancel-in-progress: false
@@ -485,7 +485,7 @@ jobs:
           fi
 
           git add "${GITOPS_KUSTOMIZATION_PATH}"
-          git commit -m "gitops(dev): update images to ${IMAGE_TAG}"
+          git commit -m "gitops(stag): update images to ${IMAGE_TAG}"
 
           for attempt in 1 2 3; do
             git pull --rebase origin "${GITOPS_BRANCH}"
