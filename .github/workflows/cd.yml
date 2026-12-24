@@ -1,0 +1,144 @@
+name: CD GitOps Deploy (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment (namespace)"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - stag
+          - prod
+      service:
+        description: "Service to deploy"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - api-gateway
+          - user-service
+          - product-service
+          - inventory-service
+          - payment-service
+          - order-service
+          - frontend
+      image_tag:
+        description: "Docker image tag (leave empty to use current 7-char commit SHA)"
+        required: false
+        default: ""
+        type: string
+      gitops_branch:
+        description: "Target branch in kubernetes-hub"
+        required: false
+        default: "main"
+        type: string
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+  GITOPS_REPO: NT548-R12-DevOps-Technology/kubernetes-hub
+
+jobs:
+  gitops-deploy:
+    name: Update GitOps (${{ inputs.environment }} - ${{ inputs.service }})
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gitops-${{ inputs.gitops_branch }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          ref: ${{ inputs.gitops_branch }}
+          path: kubernetes-hub
+
+      - name: Update image tag(s) in kustomization.yaml
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          TARGET_SERVICE: ${{ inputs.service }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          GITOPS_BRANCH: ${{ inputs.gitops_branch }}
+        run: |
+          set -euo pipefail
+          cd kubernetes-hub
+
+          IMAGE_TAG="${INPUT_TAG:-${GITHUB_SHA:0:7}}"
+
+          if [ -f "overlays/${TARGET_ENV}/kustomization.yaml" ]; then
+            KUSTOMIZATION_PATH="overlays/${TARGET_ENV}/kustomization.yaml"
+          elif [ "$TARGET_ENV" = "stag" ] && [ -f "overlays/staging/kustomization.yaml" ]; then
+            KUSTOMIZATION_PATH="overlays/staging/kustomization.yaml"
+          else
+            echo "::error::Kustomization file not found for environment '${TARGET_ENV}' (checked overlays/${TARGET_ENV}/kustomization.yaml)."
+            exit 1
+          fi
+
+          echo "Using kustomization: ${KUSTOMIZATION_PATH}"
+          echo "Target image tag   : ${IMAGE_TAG}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          export IMAGE_TAG KUSTOMIZATION_PATH
+          python3 - <<'PY'
+          import os, subprocess
+
+          ALL_IMAGES = [
+              "api-gateway",
+              "user-service",
+              "product-service",
+              "inventory-service",
+              "payment-service",
+              "order-service",
+              "frontend",
+          ]
+
+          target_service = os.environ["TARGET_SERVICE"]
+          services = ALL_IMAGES if target_service == "all" else [target_service]
+          dockerhub_user = os.environ["DOCKERHUB_USER"]
+          project = os.environ["PROJECT"]
+          image_tag = os.environ["IMAGE_TAG"]
+          kustomization_path = os.environ["KUSTOMIZATION_PATH"]
+
+          for image in services:
+              image_name = f"{dockerhub_user}/{project}-{image}"
+              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
+              subprocess.run(
+                  ["yq", "e", "-i", expr, kustomization_path],
+                  check=True,
+              )
+          PY
+
+          if git diff --quiet; then
+            echo "No GitOps changes to commit."
+            echo "### GitOps Deploy (${TARGET_ENV})" >> "$GITHUB_STEP_SUMMARY"
+            echo "- No changes needed: \`${KUSTOMIZATION_PATH}\` already uses \`${IMAGE_TAG}\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git add "${KUSTOMIZATION_PATH}"
+          git commit -m "gitops(${TARGET_ENV}): update ${TARGET_SERVICE} image to ${IMAGE_TAG}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${GITOPS_BRANCH}"
+            if git push origin "${GITOPS_BRANCH}"; then
+              echo "GitOps push succeeded on attempt ${attempt}."
+              {
+                echo "### GitOps Deploy (${TARGET_ENV})"
+                echo "- **File**: \`${KUSTOMIZATION_PATH}\`"
+                echo "- **Branch**: \`${GITOPS_BRANCH}\`"
+                echo "- **Service**: \`${TARGET_SERVICE}\`"
+                echo "- **Image Tag**: \`${IMAGE_TAG}\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), retrying..."
+            sleep 2
+          done
+          exit 1

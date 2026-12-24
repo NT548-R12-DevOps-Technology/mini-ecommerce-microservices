@@ -1,0 +1,385 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: "Force build, test, and scan all services"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+
+  TRIVY_SEVERITY: HIGH,CRITICAL
+  TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
+
+jobs:
+  # =========================================
+  # 1. DETECT CHANGED SERVICES
+  # =========================================
+  detect-changes:
+    name: Detect Changed Services
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.detect.outputs.services }}
+      any_service: ${{ steps.detect.outputs.any_service }}
+      build_contracts: ${{ steps.detect.outputs.build_contracts }}
+      image_tag: ${{ steps.detect.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 100
+
+      - name: Detect changed services and contracts
+        id: detect
+        env:
+          FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_all || false }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          IMAGE_TAG="${GITHUB_SHA:0:7}"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+          if [ "$FORCE_ALL" = "true" ]; then
+            CHANGED_FILES=""
+            IS_CI_CHANGE="true"
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              git fetch --no-tags --depth=100 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" || true
+              CHANGED_FILES="$(git diff --name-only "origin/${BASE_REF}...HEAD" || true)"
+            elif [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              CHANGED_FILES="$(git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" || true)"
+            else
+              CHANGED_FILES=""
+            fi
+
+            if [ -z "$CHANGED_FILES" ]; then
+              CHANGED_FILES="$(git show --pretty='' --name-only HEAD || true)"
+            fi
+
+            IS_CI_CHANGE="false"
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              if [[ "$file" == .github/workflows/ci.yml ]]; then
+                IS_CI_CHANGE="true"
+                break
+              fi
+            done <<< "$CHANGED_FILES"
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED_FILES" | sed 's/^/ - /'
+
+          export CHANGED_FILES IS_CI_CHANGE FORCE_ALL
+          python3 - <<'PY'
+          import json, os
+
+          MATRIX = [
+              {"name": "api-gateway",       "dir": "api-gateway",       "image": "api-gateway",       "type": "maven"},
+              {"name": "user-service",      "dir": "user-service",      "image": "user-service",      "type": "go"},
+              {"name": "product-service",   "dir": "product-service",   "image": "product-service",   "type": "maven"},
+              {"name": "inventory-service", "dir": "inventory-service", "image": "inventory-service", "type": "go"},
+              {"name": "payment-service",   "dir": "payment-service",   "image": "payment-service",   "type": "maven"},
+              {"name": "order-service",     "dir": "order-service",     "image": "order-service",     "type": "maven"},
+              {"name": "frontend",          "dir": "front-end",         "image": "frontend",          "type": "node"},
+          ]
+
+          changed = [line.strip() for line in os.environ.get("CHANGED_FILES", "").splitlines() if line.strip()]
+          force_all = os.environ.get("IS_CI_CHANGE") == "true" or os.environ.get("FORCE_ALL") == "true"
+
+          if force_all:
+              selected = MATRIX
+              build_contracts = True
+          else:
+              selected = [svc for svc in MATRIX if any(f.startswith(f"{svc['dir']}/") for f in changed)]
+              build_contracts = any(f.startswith("api-contracts/") for f in changed)
+
+          print("================= CHANGE SUMMARY =================")
+          print(f"CI config changed  : {os.environ.get('IS_CI_CHANGE')}")
+          selected_names = {s["name"] for s in selected}
+          for svc in MATRIX:
+              print(f"{svc['name']:<18} : {'true' if svc['name'] in selected_names else 'false'}")
+          print(f"contracts          : {'true' if build_contracts else 'false'}")
+          print("==================================================")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"services={json.dumps(selected)}\n")
+              fh.write(f"any_service={'true' if selected else 'false'}\n")
+              fh.write(f"build_contracts={'true' if build_contracts else 'false'}\n")
+          PY
+
+  # =========================================
+  # 2. CONTRACT VALIDATION
+  # =========================================
+  contract-validation:
+    name: Contract Validation
+    needs: detect-changes
+    if: needs.detect-changes.outputs.build_contracts == 'true' || needs.detect-changes.outputs.any_service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate OpenAPI contracts
+        run: |
+          set -euo pipefail
+          if [ ! -d "api-contracts" ]; then
+            echo "api-contracts directory not found"
+            exit 1
+          fi
+
+          for spec in api-contracts/*.openapi.yaml; do
+            [ -f "$spec" ] || continue
+            echo "Validating contract: $spec"
+            npx --yes @apidevtools/swagger-cli@4.0.4 validate "$spec"
+          done
+
+  # =========================================
+  # 3. SERVICE PIPELINES (TEST, BUILD, TRIVY, PUSH)
+  # =========================================
+  service-pipeline:
+    name: Service (${{ matrix.service.name }})
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      needs.detect-changes.outputs.any_service == 'true' &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Maven dependencies
+        if: matrix.service.type == 'maven'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/${{ matrix.service.name }}
+          key: ${{ runner.os }}-maven-${{ matrix.service.name }}-${{ hashFiles(format('{0}/pom.xml', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-maven-${{ matrix.service.name }}-
+
+      - name: Cache Go modules
+        if: matrix.service.type == 'go'
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ matrix.service.name }}-${{ hashFiles(format('{0}/go.sum', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ matrix.service.name }}-
+
+      - name: Cache npm dependencies
+        if: matrix.service.type == 'node'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ matrix.service.name }}-${{ hashFiles(format('{0}/package-lock.json', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-npm-${{ matrix.service.name }}-
+
+      - name: Detect test base image from Dockerfile
+        id: test_image
+        run: |
+          TEST_IMAGE="$(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; exit } }' "${{ matrix.service.dir }}/Dockerfile")"
+          echo "Detected base image: $TEST_IMAGE"
+          echo "image=${TEST_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests / build check (${{ matrix.service.name }})
+        run: |
+          set -euo pipefail
+          SERVICE_TYPE="${{ matrix.service.type }}"
+          SERVICE_DIR="${{ matrix.service.dir }}"
+          SERVICE_NAME="${{ matrix.service.name }}"
+          TEST_IMAGE="${{ steps.test_image.outputs.image }}"
+
+          case "$SERVICE_TYPE" in
+            maven)
+              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/.m2/${SERVICE_NAME}:/root/.m2" \
+                -w /app \
+                "$TEST_IMAGE" \
+                mvn -B clean test
+              ;;
+            go)
+              mkdir -p "$HOME/go/pkg/mod"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/go/pkg/mod:/go/pkg/mod" \
+                -w /app \
+                "$TEST_IMAGE" \
+                sh -c "go test ./..."
+              ;;
+            node)
+              mkdir -p "$HOME/.npm"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/.npm:/root/.npm" \
+                -w /app \
+                "$TEST_IMAGE" \
+                sh -c "npm ci && npm run build"
+              ;;
+            *)
+              echo "Unsupported service type: $SERVICE_TYPE"
+              exit 1
+              ;;
+          esac
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker image
+        env:
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
+          DOCKER_BUILDKIT=1 docker build \
+            --cache-from="${IMAGE_BASE}:latest" \
+            -t "${IMAGE_BASE}:${IMAGE_TAG}" \
+            -t "${IMAGE_BASE}:latest" \
+            "./${{ matrix.service.dir }}"
+
+      - name: Prepare Trivy reports directory
+        run: mkdir -p reports/trivy
+
+      - name: Trivy Source Scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: ./${{ matrix.service.dir }}
+          scanners: vuln
+          severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
+          ignore-unfixed: true
+          exit-code: "1"
+          format: json
+          output: reports/trivy/${{ matrix.service.name }}-source.json
+
+      - name: Trivy Image Scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ matrix.service.image }}:${{ needs.detect-changes.outputs.image_tag }}
+          severity: ${{ env.TRIVY_SEVERITY }}
+          ignore-unfixed: true
+          exit-code: "1"
+          format: json
+          output: reports/trivy/${{ matrix.service.name }}-image.json
+
+      - name: Upload Trivy JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ matrix.service.name }}
+          path: reports/trivy/*.json
+          if-no-files-found: ignore
+
+      - name: Push Docker image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
+          docker push "${IMAGE_BASE}:${IMAGE_TAG}"
+          docker push "${IMAGE_BASE}:latest"
+
+  # =========================================
+  # 4. PUBLISH TRIVY REPORT & NOTIFY TELEGRAM
+  # =========================================
+  publish-reports:
+    name: Publish Trivy Report
+    needs: [detect-changes, service-pipeline]
+    if: always() && needs.detect-changes.outputs.any_service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Trivy JSON reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: trivy-reports-*
+          path: reports/trivy
+          merge-multiple: true
+
+      - name: Render Trivy HTML report
+        id: trivy_report
+        env:
+          JOB_NAME: ${{ github.workflow }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          GIT_COMMIT: ${{ github.sha }}
+          TRIVY_PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if ! find reports/trivy -maxdepth 1 -name '*.json' -print -quit | grep -q .; then
+            echo "No Trivy JSON reports generated."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          HTML_PATH="reports/trivy/trivy-report_${{ github.run_number }}.html"
+          python3 scripts/render-trivy-report.py reports/trivy "$HTML_PATH"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "path=${HTML_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Trivy HTML report
+        if: steps.trivy_report.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-html-report-${{ github.run_number }}
+          path: ${{ steps.trivy_report.outputs.path }}
+
+      - name: Send Trivy report to Telegram
+        if: steps.trivy_report.outputs.found == 'true'
+        continue-on-error: true
+        env:
+          TRIVY_TELEGRAM_BOT_TOKEN: ${{ secrets.TRIVY_TELEGRAM_BOT_TOKEN }}
+          TRIVY_TELEGRAM_CHAT_ID: ${{ secrets.TRIVY_TELEGRAM_CHAT_ID }}
+          HTML_PATH: ${{ steps.trivy_report.outputs.path }}
+          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${TRIVY_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TRIVY_TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram credentials for Trivy not configured; skipping notification."
+            exit 0
+          fi
+
+          curl --fail --silent --show-error \
+            --retry 3 \
+            --connect-timeout 10 \
+            --max-time 60 \
+            --request POST \
+            "https://api.telegram.org/bot${TRIVY_TELEGRAM_BOT_TOKEN}/sendDocument" \
+            --form-string "chat_id=${TRIVY_TELEGRAM_CHAT_ID}" \
+            --form "document=@${HTML_PATH};type=text/html" \
+            --form-string "caption=Trivy report | ${GITHUB_WORKFLOW} #${GITHUB_RUN_NUMBER} | ${PIPELINE_RESULT} | ${GITHUB_REF_NAME:-unknown} | ${BUILD_URL}"
