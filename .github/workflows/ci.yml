@@ -21,6 +21,7 @@ env:
 
   TRIVY_SEVERITY: HIGH,CRITICAL
   TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
+  SNYK_SEVERITY: high
 
 jobs:
   # =========================================
@@ -88,13 +89,13 @@ jobs:
           import json, os
 
           MATRIX = [
-              {"name": "api-gateway",       "dir": "api-gateway",       "image": "api-gateway",       "type": "maven"},
-              {"name": "user-service",      "dir": "user-service",      "image": "user-service",      "type": "go"},
-              {"name": "product-service",   "dir": "product-service",   "image": "product-service",   "type": "maven"},
-              {"name": "inventory-service", "dir": "inventory-service", "image": "inventory-service", "type": "go"},
-              {"name": "payment-service",   "dir": "payment-service",   "image": "payment-service",   "type": "maven"},
-              {"name": "order-service",     "dir": "order-service",     "image": "order-service",     "type": "maven"},
-              {"name": "frontend",          "dir": "front-end",         "image": "frontend",          "type": "node"},
+              {"name": "api-gateway",       "dir": "api-gateway",       "image": "api-gateway",       "type": "maven", "manifest": "pom.xml"},
+              {"name": "user-service",      "dir": "user-service",      "image": "user-service",      "type": "go",    "manifest": "go.mod"},
+              {"name": "product-service",   "dir": "product-service",   "image": "product-service",   "type": "maven", "manifest": "pom.xml"},
+              {"name": "inventory-service", "dir": "inventory-service", "image": "inventory-service", "type": "go",    "manifest": "go.mod"},
+              {"name": "payment-service",   "dir": "payment-service",   "image": "payment-service",   "type": "maven", "manifest": "pom.xml"},
+              {"name": "order-service",     "dir": "order-service",     "image": "order-service",     "type": "maven", "manifest": "pom.xml"},
+              {"name": "frontend",          "dir": "front-end",         "image": "frontend",          "type": "node",  "manifest": "package.json"},
           ]
 
           changed = [line.strip() for line in os.environ.get("CHANGED_FILES", "").splitlines() if line.strip()]
@@ -247,6 +248,81 @@ jobs:
               ;;
           esac
 
+      - name: Snyk Dependency Scan
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          set +e
+          if [ -z "${SNYK_TOKEN:-}" ]; then
+            echo "::warning::SNYK_TOKEN secret is not set; skipping Snyk dependency scan."
+            exit 0
+          fi
+
+          curl -fsSL https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
+          chmod +x "${RUNNER_TEMP}/snyk"
+
+          SERVICE_NAME="${{ matrix.service.name }}"
+          SERVICE_DIR="${{ matrix.service.dir }}"
+          SERVICE_TYPE="${{ matrix.service.type }}"
+          MANIFEST="${{ matrix.service.manifest }}"
+          PROJECT_NAME="${PROJECT}-${SERVICE_DIR}-dependencies"
+          TARGET_REF="${GITHUB_REF_NAME:-main}"
+
+          mkdir -p reports/snyk
+
+          case "$SERVICE_TYPE" in
+            maven)
+              SCAN_IMAGE="maven:3.9.6-eclipse-temurin-17"
+              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
+              CACHE_MOUNT="-v $HOME/.m2/${SERVICE_NAME}:/root/.m2"
+              ;;
+            go)
+              SCAN_IMAGE="golang:1.25.8-bookworm"
+              mkdir -p "$HOME/go/pkg/mod"
+              CACHE_MOUNT="-v $HOME/go/pkg/mod:/go/pkg/mod"
+              ;;
+            node)
+              SCAN_IMAGE="node:20-bookworm"
+              mkdir -p "$HOME/.npm"
+              CACHE_MOUNT="-v $HOME/.npm:/root/.npm"
+              ;;
+          esac
+
+          run_snyk() {
+            docker run --rm \
+              --entrypoint /usr/local/bin/snyk \
+              -e SNYK_TOKEN \
+              -v "${RUNNER_TEMP}/snyk:/usr/local/bin/snyk:ro" \
+              -v "$PWD/${SERVICE_DIR}:/app" \
+              -v "$PWD/reports/snyk:/snyk-reports" \
+              $CACHE_MOUNT \
+              -w /app \
+              "$SCAN_IMAGE" \
+              "$@"
+          }
+
+          run_snyk test \
+            --file="${MANIFEST}" \
+            --severity-threshold="${SNYK_SEVERITY}" \
+            --json-file-output="/snyk-reports/${SERVICE_NAME}.json"
+          SNYK_STATUS=$?
+
+          run_snyk monitor \
+            --file="${MANIFEST}" \
+            --project-name="${PROJECT_NAME}" \
+            --target-reference="${TARGET_REF}" || true
+
+          exit "$SNYK_STATUS"
+
+      - name: Upload Snyk JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snyk-reports-${{ matrix.service.name }}
+          path: reports/snyk/*.json
+          if-no-files-found: ignore
+
       - name: Login to Docker Hub
         uses: docker/login-action@v3
         with:
@@ -312,10 +388,10 @@ jobs:
           docker push "${IMAGE_BASE}:latest"
 
   # =========================================
-  # 4. PUBLISH TRIVY REPORT & NOTIFY TELEGRAM
+  # 4. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
   # =========================================
   publish-reports:
-    name: Publish Trivy Report
+    name: Publish Security Reports
     needs: [detect-changes, service-pipeline]
     if: always() && needs.detect-changes.outputs.any_service == 'true'
     runs-on: ubuntu-latest
@@ -323,12 +399,66 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Download Snyk JSON reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: snyk-reports-*
+          path: reports/snyk
+          merge-multiple: true
+
       - name: Download Trivy JSON reports
         uses: actions/download-artifact@v4
         with:
           pattern: trivy-reports-*
           path: reports/trivy
           merge-multiple: true
+
+      - name: Render Snyk CSV report
+        id: snyk_report
+        run: |
+          set -euo pipefail
+          if ! find reports/snyk -maxdepth 1 -name '*.json' -print -quit | grep -q .; then
+            echo "No Snyk JSON reports generated."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CSV_PATH="reports/snyk/snyk-report_${{ github.run_number }}.csv"
+          python3 scripts/render-snyk-report.py reports/snyk "$CSV_PATH"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "path=${CSV_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Snyk CSV report
+        if: steps.snyk_report.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: snyk-csv-report-${{ github.run_number }}
+          path: ${{ steps.snyk_report.outputs.path }}
+
+      - name: Send Snyk report to Telegram
+        if: steps.snyk_report.outputs.found == 'true'
+        continue-on-error: true
+        env:
+          SNYK_TELEGRAM_BOT_TOKEN: ${{ secrets.SNYK_TELEGRAM_BOT_TOKEN }}
+          SNYK_TELEGRAM_CHAT_ID: ${{ secrets.SNYK_TELEGRAM_CHAT_ID }}
+          CSV_PATH: ${{ steps.snyk_report.outputs.path }}
+          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${SNYK_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${SNYK_TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram credentials for Snyk not configured; skipping notification."
+            exit 0
+          fi
+
+          curl --fail --silent --show-error \
+            --retry 3 \
+            --connect-timeout 10 \
+            --max-time 60 \
+            --request POST \
+            "https://api.telegram.org/bot${SNYK_TELEGRAM_BOT_TOKEN}/sendDocument" \
+            --form-string "chat_id=${SNYK_TELEGRAM_CHAT_ID}" \
+            --form "document=@${CSV_PATH};type=text/csv" \
+            --form-string "caption=Snyk dependency report | ${GITHUB_WORKFLOW} #${GITHUB_RUN_NUMBER} | ${PIPELINE_RESULT} | ${GITHUB_REF_NAME:-unknown} | ${BUILD_URL}"
 
       - name: Render Trivy HTML report
         id: trivy_report
