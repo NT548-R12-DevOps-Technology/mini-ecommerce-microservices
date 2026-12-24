@@ -1,5 +1,5 @@
 # ===== Build stage =====
-FROM golang:1.26.8-alpine3.24 AS builder
+FROM golang:1.26.12-alpine3.24 AS builder
 
 WORKDIR /app
 
@@ -11,11 +11,11 @@ RUN go mod download
 COPY . .
 
 # build binary
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+RUN CGO_ENABLED=0 GOOS=linux \
     go build -o user-service ./cmd
 
 # ===== Runtime stage =====
-FROM gcr.io/distroless/base-debian12
+FROM gcr.io/distroless/static-debian12
 
 WORKDIR /app
 

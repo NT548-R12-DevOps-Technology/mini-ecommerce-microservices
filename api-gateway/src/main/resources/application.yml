@@ -7,80 +7,82 @@ spring:
 
   cloud:
     gateway:
-      globalcors:
-        add-to-simple-url-handler-mapping: true
-        cors-configurations:
-          '[/**]':
-            allowedOriginPatterns:
-              - ${GATEWAY_ALLOWED_ORIGIN_PATTERN:http://localhost:5173}
-            allowedMethods:
-              - GET
-              - POST
-              - PUT
-              - PATCH
-              - DELETE
-              - OPTIONS
-            allowedHeaders: "*"
-            allowCredentials: true
-            maxAge: 3600
+      server:
+        webflux:
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/**]':
+                allowedOriginPatterns:
+                  - ${GATEWAY_ALLOWED_ORIGIN_PATTERN:http://localhost:5173}
+                allowedMethods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowedHeaders: "*"
+                allowCredentials: true
+                maxAge: 3600
 
-      default-filters:
-        - AddRequestHeader=X-Gateway, api-gateway
-        - AddResponseHeader=X-Powered-By, Spring-Cloud-Gateway
+          default-filters:
+            - AddRequestHeader=X-Gateway, api-gateway
+            - AddResponseHeader=X-Powered-By, Spring-Cloud-Gateway
 
-      routes:
-        - id: user-service-health
-          uri: ${USER_SERVICE_URL:http://user-service:8080}
-          predicates:
-            - Path=/api/v1/users/health
-          filters:
-            - RewritePath=/api/v1/users/health, /health
+          routes:
+            - id: user-service-health
+              uri: ${USER_SERVICE_URL:http://user-service:8080}
+              predicates:
+                - Path=/api/v1/users/health
+              filters:
+                - RewritePath=/api/v1/users/health, /health
 
-        - id: user-service-internal-validate
-          uri: ${USER_SERVICE_URL:http://user-service:8080}
-          predicates:
-            - Path=/api/v1/users/internal/users/**
-          filters:
-            - RewritePath=/api/v1/users/internal/users/(?<segment>.*), /internal/users/$\{segment}
+            - id: user-service-internal-validate
+              uri: ${USER_SERVICE_URL:http://user-service:8080}
+              predicates:
+                - Path=/api/v1/users/internal/users/**
+              filters:
+                - RewritePath=/api/v1/users/internal/users/(?<segment>.*), /internal/users/$\{segment}
 
-        - id: user-service
-          uri: ${USER_SERVICE_URL:http://user-service:8080}
-          predicates:
-            - Path=/api/v1/users/**,/api/v1/users
-          filters:
-            - StripPrefix=2
+            - id: user-service
+              uri: ${USER_SERVICE_URL:http://user-service:8080}
+              predicates:
+                - Path=/api/v1/users/**,/api/v1/users
+              filters:
+                - StripPrefix=2
 
-        - id: product-service
-          uri: ${PRODUCT_SERVICE_URL:http://product-service:8080}
-          predicates:
-            - Path=/api/v1/products/**,/api/v1/products
-          filters:
-            - StripPrefix=2
+            - id: product-service
+              uri: ${PRODUCT_SERVICE_URL:http://product-service:8080}
+              predicates:
+                - Path=/api/v1/products/**,/api/v1/products
+              filters:
+                - StripPrefix=2
 
-        - id: order-service
-          uri: ${ORDER_SERVICE_URL:http://order-service:8080}
-          predicates:
-            - Path=/api/v1/orders/**,/api/v1/orders
-          filters:
-            - StripPrefix=2
+            - id: order-service
+              uri: ${ORDER_SERVICE_URL:http://order-service:8080}
+              predicates:
+                - Path=/api/v1/orders/**,/api/v1/orders
+              filters:
+                - StripPrefix=2
 
-        - id: inventory-service
-          uri: ${INVENTORY_SERVICE_URL:http://inventory-service:8080}
-          predicates:
-            - Path=/api/v1/inventory/**,/api/v1/inventory
-          filters:
-            - StripPrefix=2
-            - AddRequestHeader=X-Internal-Caller, api-gateway
-            - "AddRequestHeader=X-Internal-Token, ${INTERNAL_SERVICE_TOKEN:}"
+            - id: inventory-service
+              uri: ${INVENTORY_SERVICE_URL:http://inventory-service:8080}
+              predicates:
+                - Path=/api/v1/inventory/**,/api/v1/inventory
+              filters:
+                - StripPrefix=2
+                - AddRequestHeader=X-Internal-Caller, api-gateway
+                - "AddRequestHeader=X-Internal-Token, ${INTERNAL_SERVICE_TOKEN:}"
 
-        - id: payment-service
-          uri: ${PAYMENT_SERVICE_URL:http://payment-service:8080}
-          predicates:
-            - Path=/api/v1/payments/**,/api/v1/payments
-          filters:
-            - StripPrefix=2
-            - AddRequestHeader=X-Internal-Caller, api-gateway
-            - "AddRequestHeader=X-Internal-Token, ${INTERNAL_SERVICE_TOKEN:}"
+            - id: payment-service
+              uri: ${PAYMENT_SERVICE_URL:http://payment-service:8080}
+              predicates:
+                - Path=/api/v1/payments/**,/api/v1/payments
+              filters:
+                - StripPrefix=2
+                - AddRequestHeader=X-Internal-Caller, api-gateway
+                - "AddRequestHeader=X-Internal-Token, ${INTERNAL_SERVICE_TOKEN:}"
 
 management:
   endpoints:
