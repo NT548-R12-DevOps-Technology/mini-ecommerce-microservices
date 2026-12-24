@@ -428,14 +428,15 @@ jobs:
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, service-pipeline]
-    if: always() && needs.detect-changes.outputs.any_service == 'true'
+    needs: [detect-changes, contract-validation, service-pipeline]
+    if: always() && (needs.detect-changes.outputs.any_service == 'true' || needs.detect-changes.outputs.build_contracts == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Download Snyk JSON reports
+        if: needs.detect-changes.outputs.any_service == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: snyk-reports-*
@@ -443,6 +444,7 @@ jobs:
           merge-multiple: true
 
       - name: Download Trivy JSON reports
+        if: needs.detect-changes.outputs.any_service == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: trivy-reports-*
@@ -451,6 +453,7 @@ jobs:
 
       - name: Render Snyk CSV report
         id: snyk_report
+        if: needs.detect-changes.outputs.any_service == 'true'
         run: |
           set -euo pipefail
           if ! find reports/snyk -maxdepth 1 -name '*.json' -print -quit | grep -q .; then
@@ -498,6 +501,7 @@ jobs:
 
       - name: Render Trivy HTML report
         id: trivy_report
+        if: needs.detect-changes.outputs.any_service == 'true'
         env:
           JOB_NAME: ${{ github.workflow }}
           BUILD_NUMBER: ${{ github.run_number }}
@@ -549,3 +553,40 @@ jobs:
             --form-string "chat_id=${TRIVY_TELEGRAM_CHAT_ID}" \
             --form "document=@${HTML_PATH};type=text/html" \
             --form-string "caption=Trivy report | ${GITHUB_WORKFLOW} #${GITHUB_RUN_NUMBER} | ${PIPELINE_RESULT} | ${GITHUB_REF_NAME:-unknown} | ${BUILD_URL}"
+
+      - name: Send CI Summary to Telegram
+        if: always()
+        continue-on-error: true
+        env:
+          GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
+          GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
+          CONTRACT_RESULT: ${{ needs.contract-validation.result }}
+          SERVICE_RESULT: ${{ needs.service-pipeline.result }}
+          SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${GHA_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${GHA_TELEGRAM_CHAT_ID:-}" ]; then
+            echo "GHA Telegram credentials not configured; skipping CI summary notification."
+            exit 0
+          fi
+
+          OVERALL_STATUS="SUCCESS"
+          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ]; then
+            OVERALL_STATUS="FAILURE"
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ]; then
+            OVERALL_STATUS="CANCELLED"
+          fi
+
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s\nLink: %s' \
+            "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
+            "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
+            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${BUILD_URL}")"
+
+          curl --fail --silent --show-error \
+            --retry 3 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --request POST \
+            "https://api.telegram.org/bot${GHA_TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${GHA_TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MESSAGE}"

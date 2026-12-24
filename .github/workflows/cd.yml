@@ -142,3 +142,36 @@ jobs:
             sleep 2
           done
           exit 1
+
+      - name: Send CD Notification to Telegram
+        if: always()
+        continue-on-error: true
+        env:
+          GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
+          GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
+          TARGET_ENV: ${{ inputs.environment }}
+          TARGET_SERVICE: ${{ inputs.service }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          GITOPS_BRANCH: ${{ inputs.gitops_branch }}
+          JOB_STATUS: ${{ job.status }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${GHA_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${GHA_TELEGRAM_CHAT_ID:-}" ]; then
+            echo "GHA Telegram credentials not configured; skipping CD notification."
+            exit 0
+          fi
+
+          IMAGE_TAG="${INPUT_TAG:-${GITHUB_SHA:0:7}}"
+          MESSAGE="$(printf 'CD %s | %s #%s\nEnv: %s | Service: %s\nTag: %s | GitOps branch: %s\nActor: %s\nLink: %s' \
+            "${JOB_STATUS^^}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
+            "${TARGET_ENV}" "${TARGET_SERVICE}" "${IMAGE_TAG}" "${GITOPS_BRANCH}" \
+            "${GITHUB_ACTOR}" "${BUILD_URL}")"
+
+          curl --fail --silent --show-error \
+            --retry 3 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --request POST \
+            "https://api.telegram.org/bot${GHA_TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${GHA_TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MESSAGE}"
