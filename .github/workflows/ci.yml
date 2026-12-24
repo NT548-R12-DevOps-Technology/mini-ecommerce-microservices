@@ -20,8 +20,6 @@ env:
   PROJECT: mini-ecommerce
 
   GITOPS_REPO: NT548-R12-DevOps-Technology/kubernetes-hub
-  GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
-  GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/dev/kustomization.yaml' }}
 
   TRIVY_SEVERITY: HIGH,CRITICAL
   TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
@@ -438,8 +436,11 @@ jobs:
       needs.detect-changes.outputs.any_service == 'true' &&
       needs.service-pipeline.result == 'success'
     runs-on: ubuntu-latest
+    env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
+      GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/dev/kustomization.yaml' }}
     concurrency:
-      group: gitops-${{ env.GITOPS_BRANCH }}
+      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}
       cancel-in-progress: false
     steps:
       - name: Checkout GitOps repository
@@ -447,7 +448,7 @@ jobs:
         with:
           repository: ${{ env.GITOPS_REPO }}
           token: ${{ secrets.GITOPS_TOKEN }}
-          ref: ${{ env.GITOPS_BRANCH }}
+          ref: ${{ vars.GITOPS_BRANCH || 'main' }}
           path: kubernetes-hub
 
       - name: Update image tags in kustomization.yaml
