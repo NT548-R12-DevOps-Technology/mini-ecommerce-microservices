@@ -662,7 +662,8 @@ jobs:
           fi
 
           # Prefer HEAD tag if already pushed; otherwise use merged dev commit tag (HEAD^2), else fallback to latest.
-          FIRST_IMAGE="$(python3 -c 'import json, os; svcs = json.loads(os.environ["SVCS"]); print(f"{os.environ[\"DOCKERHUB_USER\"]}/{os.environ[\"PROJECT\"]}-{svcs[0][\"image\"]}")')"
+          FIRST_IMG_SUFFIX="$(printf '%s' "$SVCS" | jq -r '.[0].image')"
+          FIRST_IMAGE="${DOCKERHUB_USER}/${PROJECT}-${FIRST_IMG_SUFFIX}"
 
           if docker manifest inspect "${FIRST_IMAGE}:${HEAD_TAG}" >/dev/null 2>&1; then
             RESOLVED_TAG="${HEAD_TAG}"
