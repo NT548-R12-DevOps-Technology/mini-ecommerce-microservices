@@ -79,7 +79,7 @@ jobs:
             IS_CI_CHANGE="false"
             while IFS= read -r file; do
               [ -z "$file" ] && continue
-              if [[ "$file" == .github/workflows/ci.yml ]]; then
+              if [[ "$file" == .github/workflows/ci.yml || "$file" == .github/workflows/service-ci.yml ]]; then
                 IS_CI_CHANGE="true"
                 break
               fi
@@ -161,300 +161,42 @@ jobs:
           done
 
   # =========================================
-  # 3. BUILD & TEST (DEV CI ONLY - MATRIX)
+  # 3. PER-SERVICE CI (INDEPENDENT: BUILD & TEST -> SECURITY SCAN)
   # =========================================
-  build-and-test:
-    name: Build & Test (${{ matrix.service.name }})
+  service-pipeline:
+    name: Service (${{ matrix.service.name }})
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
       (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
       needs.detect-changes.outputs.any_service == 'true' &&
       (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         service: ${{ fromJson(needs.detect-changes.outputs.services) }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache Maven dependencies
-        if: matrix.service.type == 'maven'
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/${{ matrix.service.name }}
-          key: ${{ runner.os }}-maven-${{ matrix.service.name }}-${{ hashFiles(format('{0}/pom.xml', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-maven-${{ matrix.service.name }}-
-
-      - name: Cache Go modules
-        if: matrix.service.type == 'go'
-        uses: actions/cache@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ matrix.service.name }}-${{ hashFiles(format('{0}/go.sum', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-go-${{ matrix.service.name }}-
-
-      - name: Cache npm dependencies
-        if: matrix.service.type == 'node'
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ matrix.service.name }}-${{ hashFiles(format('{0}/package-lock.json', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-npm-${{ matrix.service.name }}-
-
-      - name: Detect test base image from Dockerfile
-        id: test_image
-        run: |
-          TEST_IMAGE="$(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; exit } }' "${{ matrix.service.dir }}/Dockerfile")"
-          echo "Detected base image: $TEST_IMAGE"
-          echo "image=${TEST_IMAGE}" >> "$GITHUB_OUTPUT"
-
-      - name: Run unit tests / build check (${{ matrix.service.name }})
-        run: |
-          set -euo pipefail
-          SERVICE_TYPE="${{ matrix.service.type }}"
-          SERVICE_DIR="${{ matrix.service.dir }}"
-          SERVICE_NAME="${{ matrix.service.name }}"
-          TEST_IMAGE="${{ steps.test_image.outputs.image }}"
-
-          case "$SERVICE_TYPE" in
-            maven)
-              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
-              docker run --rm \
-                -v "$PWD/${SERVICE_DIR}:/app" \
-                -v "$HOME/.m2/${SERVICE_NAME}:/root/.m2" \
-                -w /app \
-                "$TEST_IMAGE" \
-                mvn -B clean test
-              ;;
-            go)
-              mkdir -p "$HOME/go/pkg/mod"
-              docker run --rm \
-                -v "$PWD/${SERVICE_DIR}:/app" \
-                -v "$HOME/go/pkg/mod:/go/pkg/mod" \
-                -w /app \
-                "$TEST_IMAGE" \
-                sh -c "go test ./..."
-              ;;
-            node)
-              mkdir -p "$HOME/.npm"
-              docker run --rm \
-                -v "$PWD/${SERVICE_DIR}:/app" \
-                -v "$HOME/.npm:/root/.npm" \
-                -w /app \
-                "$TEST_IMAGE" \
-                sh -c "npm ci && npm run build"
-              ;;
-            *)
-              echo "Unsupported service type: $SERVICE_TYPE"
-              exit 1
-              ;;
-          esac
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build Docker image
-        env:
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
-          DOCKER_BUILDKIT=1 docker build \
-            --cache-from="${IMAGE_BASE}:latest" \
-            -t "${IMAGE_BASE}:${IMAGE_TAG}" \
-            -t "${IMAGE_BASE}:latest" \
-            "./${{ matrix.service.dir }}"
-
-      - name: Push Docker image
-        if: github.event_name != 'pull_request'
-        env:
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
-          docker push "${IMAGE_BASE}:${IMAGE_TAG}"
-          docker push "${IMAGE_BASE}:latest"
+    uses: ./.github/workflows/service-ci.yml
+    secrets: inherit
+    with:
+      service_name: ${{ matrix.service.name }}
+      service_dir: ${{ matrix.service.dir }}
+      service_image: ${{ matrix.service.image }}
+      service_type: ${{ matrix.service.type }}
+      service_manifest: ${{ matrix.service.manifest }}
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+      dockerhub_user: ${{ env.DOCKERHUB_USER }}
+      project: ${{ env.PROJECT }}
+      trivy_severity: ${{ env.TRIVY_SEVERITY }}
+      trivy_source_severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
+      snyk_severity: ${{ env.SNYK_SEVERITY }}
 
   # =========================================
-  # 4. SECURITY SCAN (DEV CI ONLY - MATRIX)
-  # =========================================
-  security-scan:
-    name: Security Scan (${{ matrix.service.name }})
-    needs: [detect-changes, build-and-test]
-    if: |
-      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
-      needs.detect-changes.outputs.any_service == 'true' &&
-      needs.build-and-test.result == 'success'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache Maven dependencies
-        if: matrix.service.type == 'maven'
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/${{ matrix.service.name }}
-          key: ${{ runner.os }}-maven-${{ matrix.service.name }}-${{ hashFiles(format('{0}/pom.xml', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-maven-${{ matrix.service.name }}-
-
-      - name: Cache Go modules
-        if: matrix.service.type == 'go'
-        uses: actions/cache@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ matrix.service.name }}-${{ hashFiles(format('{0}/go.sum', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-go-${{ matrix.service.name }}-
-
-      - name: Cache npm dependencies
-        if: matrix.service.type == 'node'
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ matrix.service.name }}-${{ hashFiles(format('{0}/package-lock.json', matrix.service.dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-npm-${{ matrix.service.name }}-
-
-      - name: Snyk Dependency Scan
-        continue-on-error: true
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          set +e
-          if [ -z "${SNYK_TOKEN:-}" ]; then
-            echo "::warning::SNYK_TOKEN secret is not set; skipping Snyk dependency scan."
-            exit 0
-          fi
-
-          curl -fsSL https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
-          chmod +x "${RUNNER_TEMP}/snyk"
-
-          SERVICE_NAME="${{ matrix.service.name }}"
-          SERVICE_DIR="${{ matrix.service.dir }}"
-          SERVICE_TYPE="${{ matrix.service.type }}"
-          MANIFEST="${{ matrix.service.manifest }}"
-          PROJECT_NAME="${PROJECT}-${SERVICE_DIR}-dependencies"
-          TARGET_REF="${GITHUB_REF_NAME:-dev}"
-
-          mkdir -p reports/snyk
-
-          case "$SERVICE_TYPE" in
-            maven)
-              SCAN_IMAGE="maven:3.9.6-eclipse-temurin-17"
-              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
-              CACHE_MOUNT="-v $HOME/.m2/${SERVICE_NAME}:/root/.m2"
-              ;;
-            go)
-              SCAN_IMAGE="golang:1.25.8-bookworm"
-              mkdir -p "$HOME/go/pkg/mod"
-              CACHE_MOUNT="-v $HOME/go/pkg/mod:/go/pkg/mod"
-              ;;
-            node)
-              SCAN_IMAGE="node:20-bookworm"
-              mkdir -p "$HOME/.npm"
-              CACHE_MOUNT="-v $HOME/.npm:/root/.npm"
-              ;;
-          esac
-
-          run_snyk() {
-            docker run --rm \
-              --entrypoint /usr/local/bin/snyk \
-              -e SNYK_TOKEN \
-              -v "${RUNNER_TEMP}/snyk:/usr/local/bin/snyk:ro" \
-              -v "$PWD/${SERVICE_DIR}:/app" \
-              -v "$PWD/reports/snyk:/snyk-reports" \
-              $CACHE_MOUNT \
-              -w /app \
-              "$SCAN_IMAGE" \
-              "$@"
-          }
-
-          run_snyk test \
-            --file="${MANIFEST}" \
-            --severity-threshold="${SNYK_SEVERITY}" \
-            --json-file-output="/snyk-reports/${SERVICE_NAME}.json"
-          SNYK_STATUS=$?
-
-          run_snyk monitor \
-            --file="${MANIFEST}" \
-            --project-name="${PROJECT_NAME}" \
-            --target-reference="${TARGET_REF}" || true
-
-          exit "$SNYK_STATUS"
-
-      - name: Upload Snyk JSON report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: snyk-reports-${{ matrix.service.name }}
-          path: reports/snyk/*.json
-          if-no-files-found: ignore
-
-      - name: Prepare Trivy reports directory
-        run: mkdir -p reports/trivy
-
-      - name: Trivy Source Scan
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@v0.35.0
-        with:
-          scan-type: fs
-          scan-ref: ./${{ matrix.service.dir }}
-          scanners: vuln
-          severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
-          ignore-unfixed: true
-          exit-code: "1"
-          format: json
-          output: reports/trivy/${{ matrix.service.name }}-source.json
-
-      - name: Login to Docker Hub (for Trivy image scan)
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Trivy Image Scan
-        if: github.event_name != 'pull_request'
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@v0.35.0
-        with:
-          scan-type: image
-          image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ matrix.service.image }}:${{ needs.detect-changes.outputs.image_tag }}
-          severity: ${{ env.TRIVY_SEVERITY }}
-          ignore-unfixed: true
-          exit-code: "1"
-          format: json
-          output: reports/trivy/${{ matrix.service.name }}-image.json
-
-      - name: Upload Trivy JSON reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: trivy-reports-${{ matrix.service.name }}
-          path: reports/trivy/*.json
-          if-no-files-found: ignore
-
-  # =========================================
-  # 5. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
+  # 4. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, contract-validation, build-and-test, security-scan]
+    needs: [detect-changes, contract-validation, service-pipeline]
     if: |
       always() &&
       (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
@@ -510,7 +252,7 @@ jobs:
           SNYK_TELEGRAM_BOT_TOKEN: ${{ secrets.SNYK_TELEGRAM_BOT_TOKEN }}
           SNYK_TELEGRAM_CHAT_ID: ${{ secrets.SNYK_TELEGRAM_CHAT_ID }}
           CSV_PATH: ${{ steps.snyk_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.security-scan.result }}
+          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${SNYK_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${SNYK_TELEGRAM_CHAT_ID:-}" ]; then
@@ -536,7 +278,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           BRANCH_NAME: ${{ github.ref_name }}
           GIT_COMMIT: ${{ github.sha }}
-          TRIVY_PIPELINE_RESULT: ${{ needs.security-scan.result }}
+          TRIVY_PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -565,7 +307,7 @@ jobs:
           TRIVY_TELEGRAM_BOT_TOKEN: ${{ secrets.TRIVY_TELEGRAM_BOT_TOKEN }}
           TRIVY_TELEGRAM_CHAT_ID: ${{ secrets.TRIVY_TELEGRAM_CHAT_ID }}
           HTML_PATH: ${{ steps.trivy_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.security-scan.result }}
+          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${TRIVY_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TRIVY_TELEGRAM_CHAT_ID:-}" ]; then
@@ -590,8 +332,7 @@ jobs:
           GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
           GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
           CONTRACT_RESULT: ${{ needs.contract-validation.result }}
-          SERVICE_RESULT: ${{ needs.build-and-test.result }}
-          SCAN_RESULT: ${{ needs.security-scan.result }}
+          SERVICE_RESULT: ${{ needs.service-pipeline.result }}
           SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -601,16 +342,16 @@ jobs:
           fi
 
           OVERALL_STATUS="SUCCESS"
-          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${SCAN_RESULT}" = "failure" ]; then
+          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ]; then
             OVERALL_STATUS="FAILURE"
-          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${SCAN_RESULT}" = "cancelled" ]; then
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ]; then
             OVERALL_STATUS="CANCELLED"
           fi
 
-          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Build: %s | Scan: %s\nLink: %s' \
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s\nLink: %s' \
             "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
             "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
-            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${SCAN_RESULT}" "${BUILD_URL}")"
+            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${BUILD_URL}")"
 
           curl --fail --silent --show-error \
             --retry 3 \
