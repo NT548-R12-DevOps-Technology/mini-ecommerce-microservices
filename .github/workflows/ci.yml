@@ -79,7 +79,7 @@ jobs:
             IS_CI_CHANGE="false"
             while IFS= read -r file; do
               [ -z "$file" ] && continue
-              if [[ "$file" == .github/workflows/ci.yml || "$file" == .github/workflows/service-ci.yml ]]; then
+              if [[ "$file" == .github/workflows/ci.yml || "$file" == .github/workflows/service-build.yml || "$file" == .github/workflows/service-scan.yml ]]; then
                 IS_CI_CHANGE="true"
                 break
               fi
@@ -161,37 +161,264 @@ jobs:
           done
 
   # =========================================
-  # 3. PER-SERVICE CI (INDEPENDENT: BUILD & TEST -> SECURITY SCAN)
+  # 3. BUILD & TEST PER SERVICE (COLUMN 3)
   # =========================================
-  service-pipeline:
-    name: Service (${{ matrix.service.name }})
+  build-api-gateway:
+    name: Build & Test (api-gateway)
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
       (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
-      needs.detect-changes.outputs.any_service == 'true' &&
+      contains(needs.detect-changes.outputs.services, '"api-gateway"') &&
       (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    strategy:
-      fail-fast: false
-      matrix:
-        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
-    uses: ./.github/workflows/service-ci.yml
+    uses: ./.github/workflows/service-build.yml
     secrets: inherit
     with:
-      service_name: ${{ matrix.service.name }}
-      service_dir: ${{ matrix.service.dir }}
-      service_image: ${{ matrix.service.image }}
-      service_type: ${{ matrix.service.type }}
-      service_manifest: ${{ matrix.service.manifest }}
+      service_name: api-gateway
+      service_dir: api-gateway
+      service_image: api-gateway
+      service_type: maven
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-user-service:
+    name: Build & Test (user-service)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"user-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: user-service
+      service_dir: user-service
+      service_image: user-service
+      service_type: go
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-product-service:
+    name: Build & Test (product-service)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"product-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: product-service
+      service_dir: product-service
+      service_image: product-service
+      service_type: maven
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-inventory-service:
+    name: Build & Test (inventory-service)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"inventory-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: inventory-service
+      service_dir: inventory-service
+      service_image: inventory-service
+      service_type: go
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-payment-service:
+    name: Build & Test (payment-service)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"payment-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: payment-service
+      service_dir: payment-service
+      service_image: payment-service
+      service_type: maven
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-order-service:
+    name: Build & Test (order-service)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"order-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: order-service
+      service_dir: order-service
+      service_image: order-service
+      service_type: maven
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  build-frontend:
+    name: Build & Test (frontend)
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"frontend"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
+    uses: ./.github/workflows/service-build.yml
+    secrets: inherit
+    with:
+      service_name: frontend
+      service_dir: front-end
+      service_image: frontend
+      service_type: node
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   # =========================================
-  # 4. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
+  # 4. SECURITY SCAN PER SERVICE (COLUMN 4 - STARTS IMMEDIATELY PER SERVICE)
+  # =========================================
+  scan-api-gateway:
+    name: Security Scan (api-gateway)
+    needs: [detect-changes, build-api-gateway]
+    if: needs.build-api-gateway.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: api-gateway
+      service_dir: api-gateway
+      service_image: api-gateway
+      service_type: maven
+      service_manifest: pom.xml
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-user-service:
+    name: Security Scan (user-service)
+    needs: [detect-changes, build-user-service]
+    if: needs.build-user-service.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: user-service
+      service_dir: user-service
+      service_image: user-service
+      service_type: go
+      service_manifest: go.mod
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-product-service:
+    name: Security Scan (product-service)
+    needs: [detect-changes, build-product-service]
+    if: needs.build-product-service.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: product-service
+      service_dir: product-service
+      service_image: product-service
+      service_type: maven
+      service_manifest: pom.xml
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-inventory-service:
+    name: Security Scan (inventory-service)
+    needs: [detect-changes, build-inventory-service]
+    if: needs.build-inventory-service.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: inventory-service
+      service_dir: inventory-service
+      service_image: inventory-service
+      service_type: go
+      service_manifest: go.mod
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-payment-service:
+    name: Security Scan (payment-service)
+    needs: [detect-changes, build-payment-service]
+    if: needs.build-payment-service.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: payment-service
+      service_dir: payment-service
+      service_image: payment-service
+      service_type: maven
+      service_manifest: pom.xml
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-order-service:
+    name: Security Scan (order-service)
+    needs: [detect-changes, build-order-service]
+    if: needs.build-order-service.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: order-service
+      service_dir: order-service
+      service_image: order-service
+      service_type: maven
+      service_manifest: pom.xml
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  scan-frontend:
+    name: Security Scan (frontend)
+    needs: [detect-changes, build-frontend]
+    if: needs.build-frontend.result == 'success'
+    uses: ./.github/workflows/service-scan.yml
+    secrets: inherit
+    with:
+      service_name: frontend
+      service_dir: front-end
+      service_image: frontend
+      service_type: node
+      service_manifest: package.json
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+      is_pr: ${{ github.event_name == 'pull_request' }}
+
+  # =========================================
+  # 5. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, contract-validation, service-pipeline]
+    needs:
+      - detect-changes
+      - contract-validation
+      - build-api-gateway
+      - build-user-service
+      - build-product-service
+      - build-inventory-service
+      - build-payment-service
+      - build-order-service
+      - build-frontend
+      - scan-api-gateway
+      - scan-user-service
+      - scan-product-service
+      - scan-inventory-service
+      - scan-payment-service
+      - scan-order-service
+      - scan-frontend
     if: |
       always() &&
       (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
@@ -247,7 +474,7 @@ jobs:
           SNYK_TELEGRAM_BOT_TOKEN: ${{ secrets.SNYK_TELEGRAM_BOT_TOKEN }}
           SNYK_TELEGRAM_CHAT_ID: ${{ secrets.SNYK_TELEGRAM_CHAT_ID }}
           CSV_PATH: ${{ steps.snyk_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          PIPELINE_RESULT: "completed"
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${SNYK_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${SNYK_TELEGRAM_CHAT_ID:-}" ]; then
@@ -273,7 +500,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           BRANCH_NAME: ${{ github.ref_name }}
           GIT_COMMIT: ${{ github.sha }}
-          TRIVY_PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          TRIVY_PIPELINE_RESULT: "completed"
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -302,7 +529,7 @@ jobs:
           TRIVY_TELEGRAM_BOT_TOKEN: ${{ secrets.TRIVY_TELEGRAM_BOT_TOKEN }}
           TRIVY_TELEGRAM_CHAT_ID: ${{ secrets.TRIVY_TELEGRAM_CHAT_ID }}
           HTML_PATH: ${{ steps.trivy_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          PIPELINE_RESULT: "completed"
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${TRIVY_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TRIVY_TELEGRAM_CHAT_ID:-}" ]; then
@@ -327,7 +554,7 @@ jobs:
           GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
           GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
           CONTRACT_RESULT: ${{ needs.contract-validation.result }}
-          SERVICE_RESULT: ${{ needs.service-pipeline.result }}
+          SERVICE_RESULT: "completed"
           SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -336,17 +563,18 @@ jobs:
             exit 0
           fi
 
+          NEEDS_JSON='${{ toJson(needs) }}'
           OVERALL_STATUS="SUCCESS"
-          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ]; then
+          if [ "${CONTRACT_RESULT}" = "failure" ] || printf '%s' "$NEEDS_JSON" | grep -q '"result": "failure"'; then
             OVERALL_STATUS="FAILURE"
-          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ]; then
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || printf '%s' "$NEEDS_JSON" | grep -q '"result": "cancelled"'; then
             OVERALL_STATUS="CANCELLED"
           fi
 
-          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s\nLink: %s' \
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s\nLink: %s' \
             "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
             "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
-            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${BUILD_URL}")"
+            "${CONTRACT_RESULT}" "${BUILD_URL}")"
 
           curl --fail --silent --show-error \
             --retry 3 \

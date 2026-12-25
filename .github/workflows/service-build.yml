@@ -1,0 +1,135 @@
+name: Service Build & Test (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        required: true
+        type: string
+      service_dir:
+        required: true
+        type: string
+      service_image:
+        required: true
+        type: string
+      service_type:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      is_pr:
+        required: true
+        type: boolean
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ inputs.service_name }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Maven dependencies
+        if: inputs.service_type == 'maven'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/${{ inputs.service_name }}
+          key: ${{ runner.os }}-maven-${{ inputs.service_name }}-${{ hashFiles(format('{0}/pom.xml', inputs.service_dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-maven-${{ inputs.service_name }}-
+
+      - name: Cache Go modules
+        if: inputs.service_type == 'go'
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ inputs.service_name }}-${{ hashFiles(format('{0}/go.sum', inputs.service_dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ inputs.service_name }}-
+
+      - name: Cache npm dependencies
+        if: inputs.service_type == 'node'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ inputs.service_name }}-${{ hashFiles(format('{0}/package-lock.json', inputs.service_dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-npm-${{ inputs.service_name }}-
+
+      - name: Detect test base image from Dockerfile
+        id: test_image
+        run: |
+          TEST_IMAGE="$(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; exit } }' "${{ inputs.service_dir }}/Dockerfile")"
+          echo "Detected base image: $TEST_IMAGE"
+          echo "image=${TEST_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests / build check (${{ inputs.service_name }})
+        run: |
+          set -euo pipefail
+          SERVICE_TYPE="${{ inputs.service_type }}"
+          SERVICE_DIR="${{ inputs.service_dir }}"
+          SERVICE_NAME="${{ inputs.service_name }}"
+          TEST_IMAGE="${{ steps.test_image.outputs.image }}"
+
+          case "$SERVICE_TYPE" in
+            maven)
+              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/.m2/${SERVICE_NAME}:/root/.m2" \
+                -w /app \
+                "$TEST_IMAGE" \
+                mvn -B clean test
+              ;;
+            go)
+              mkdir -p "$HOME/go/pkg/mod"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/go/pkg/mod:/go/pkg/mod" \
+                -w /app \
+                "$TEST_IMAGE" \
+                sh -c "go test ./..."
+              ;;
+            node)
+              mkdir -p "$HOME/.npm"
+              docker run --rm \
+                -v "$PWD/${SERVICE_DIR}:/app" \
+                -v "$HOME/.npm:/root/.npm" \
+                -w /app \
+                "$TEST_IMAGE" \
+                sh -c "npm ci && npm run build"
+              ;;
+            *)
+              echo "Unsupported service type: $SERVICE_TYPE"
+              exit 1
+              ;;
+          esac
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker image
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
+          DOCKER_BUILDKIT=1 docker build \
+            --cache-from="${IMAGE_BASE}:latest" \
+            -t "${IMAGE_BASE}:${{ inputs.image_tag }}" \
+            -t "${IMAGE_BASE}:latest" \
+            "./${{ inputs.service_dir }}"
+
+      - name: Push Docker image
+        if: ${{ !inputs.is_pr }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
+          docker push "${IMAGE_BASE}:${{ inputs.image_tag }}"
+          docker push "${IMAGE_BASE}:latest"
