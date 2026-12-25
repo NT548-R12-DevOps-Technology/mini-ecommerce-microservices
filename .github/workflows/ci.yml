@@ -97,7 +97,6 @@ jobs:
               {"name": "api-gateway",       "dir": "api-gateway",       "image": "api-gateway",       "type": "maven", "manifest": "pom.xml"},
               {"name": "user-service",      "dir": "user-service",      "image": "user-service",      "type": "go",    "manifest": "go.mod"},
               {"name": "product-service",   "dir": "product-service",   "image": "product-service",   "type": "maven", "manifest": "pom.xml"},
-              {"name": "inventory-service", "dir": "inventory-service", "image": "inventory-service", "type": "go",    "manifest": "go.mod"},
               {"name": "payment-service",   "dir": "payment-service",   "image": "payment-service",   "type": "maven", "manifest": "pom.xml"},
               {"name": "order-service",     "dir": "order-service",     "image": "order-service",     "type": "maven", "manifest": "pom.xml"},
               {"name": "frontend",          "dir": "front-end",         "image": "frontend",          "type": "node",  "manifest": "package.json"},
@@ -217,24 +216,6 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
 
-  build-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, contract-validation]
-    if: |
-      always() &&
-      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
-      contains(needs.detect-changes.outputs.services, '"inventory-service"') &&
-      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    uses: ./.github/workflows/service-build.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_image: inventory-service
-      service_type: go
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-      is_pr: ${{ github.event_name == 'pull_request' }}
-
   build-payment-service:
     name: payment-service
     needs: [detect-changes, contract-validation]
@@ -340,22 +321,6 @@ jobs:
       service_type: maven
       service_manifest: pom.xml
 
-  snyk-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, contract-validation]
-    if: |
-      always() &&
-      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
-      contains(needs.detect-changes.outputs.services, '"inventory-service"') &&
-      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    uses: ./.github/workflows/service-snyk.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_type: go
-      service_manifest: go.mod
-
   snyk-payment-service:
     name: payment-service
     needs: [detect-changes, contract-validation]
@@ -443,18 +408,6 @@ jobs:
       service_type: maven
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
-  sonar-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, build-inventory-service, snyk-inventory-service]
-    if: always() && needs.build-inventory-service.result == 'success' && needs.snyk-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-sonar.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_type: go
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-
   sonar-payment-service:
     name: payment-service
     needs: [detect-changes, build-payment-service, snyk-payment-service]
@@ -533,19 +486,6 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
 
-  trivy-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, build-inventory-service, snyk-inventory-service]
-    if: always() && needs.build-inventory-service.result == 'success' && needs.snyk-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-trivy.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_image: inventory-service
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-      is_pr: ${{ github.event_name == 'pull_request' }}
-
   trivy-payment-service:
     name: payment-service
     needs: [detect-changes, build-payment-service, snyk-payment-service]
@@ -621,17 +561,6 @@ jobs:
       service_image: product-service
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
-  push-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, sonar-inventory-service, trivy-inventory-service]
-    if: github.event_name != 'pull_request' && needs.sonar-inventory-service.result == 'success' && needs.trivy-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-push.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_image: inventory-service
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-
   push-payment-service:
     name: payment-service
     needs: [detect-changes, sonar-payment-service, trivy-payment-service]
@@ -676,28 +605,24 @@ jobs:
       - build-api-gateway
       - build-user-service
       - build-product-service
-      - build-inventory-service
       - build-payment-service
       - build-order-service
       - build-frontend
       - snyk-api-gateway
       - snyk-user-service
       - snyk-product-service
-      - snyk-inventory-service
       - snyk-payment-service
       - snyk-order-service
       - snyk-frontend
       - sonar-api-gateway
       - sonar-user-service
       - sonar-product-service
-      - sonar-inventory-service
       - sonar-payment-service
       - sonar-order-service
       - sonar-frontend
       - trivy-api-gateway
       - trivy-user-service
       - trivy-product-service
-      - trivy-inventory-service
       - trivy-payment-service
       - trivy-order-service
       - trivy-frontend
@@ -877,7 +802,6 @@ jobs:
       - push-api-gateway
       - push-user-service
       - push-product-service
-      - push-inventory-service
       - push-payment-service
       - push-order-service
       - push-frontend

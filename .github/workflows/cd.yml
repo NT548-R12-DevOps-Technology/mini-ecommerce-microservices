@@ -22,7 +22,6 @@ on:
           - api-gateway
           - user-service
           - product-service
-          - inventory-service
           - payment-service
           - order-service
           - frontend
@@ -93,7 +92,6 @@ jobs:
               "api-gateway",
               "user-service",
               "product-service",
-              "inventory-service",
               "payment-service",
               "order-service",
               "frontend",
