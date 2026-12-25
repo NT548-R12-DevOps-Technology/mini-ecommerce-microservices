@@ -40,32 +40,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache Maven dependencies
+      - name: Setup Java 17
         if: inputs.service_type == 'maven'
-        uses: actions/cache@v4
+        uses: actions/setup-java@v4
         with:
-          path: ~/.m2/${{ inputs.service_name }}
-          key: ${{ runner.os }}-maven-${{ inputs.service_name }}-${{ hashFiles(format('{0}/pom.xml', inputs.service_dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-maven-${{ inputs.service_name }}-
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
 
-      - name: Cache Go modules
+      - name: Setup Go
         if: inputs.service_type == 'go'
-        uses: actions/cache@v4
+        uses: actions/setup-go@v5
         with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ inputs.service_name }}-${{ hashFiles(format('{0}/go.sum', inputs.service_dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-go-${{ inputs.service_name }}-
+          go-version-file: ${{ inputs.service_dir }}/go.mod
+          cache-dependency-path: ${{ inputs.service_dir }}/go.sum
 
-      - name: Cache npm dependencies
+      - name: Setup Node.js 20
         if: inputs.service_type == 'node'
-        uses: actions/cache@v4
+        uses: actions/setup-node@v4
         with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ inputs.service_name }}-${{ hashFiles(format('{0}/package-lock.json', inputs.service_dir)) }}
-          restore-keys: |
-            ${{ runner.os }}-npm-${{ inputs.service_name }}-
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ${{ inputs.service_dir }}/package-lock.json
 
       - name: Snyk Dependency Scan
         continue-on-error: true
@@ -83,51 +80,21 @@ jobs:
 
           SERVICE_NAME="${{ inputs.service_name }}"
           SERVICE_DIR="${{ inputs.service_dir }}"
-          SERVICE_TYPE="${{ inputs.service_type }}"
           MANIFEST="${{ inputs.service_manifest }}"
           PROJECT_NAME="${{ env.PROJECT }}-${SERVICE_DIR}-dependencies"
           TARGET_REF="${GITHUB_REF_NAME:-dev}"
 
           mkdir -p reports/snyk
+          REPORT_PATH="$PWD/reports/snyk/${SERVICE_NAME}.json"
 
-          case "$SERVICE_TYPE" in
-            maven)
-              SCAN_IMAGE="maven:3.9.6-eclipse-temurin-17"
-              mkdir -p "$HOME/.m2/${SERVICE_NAME}"
-              CACHE_MOUNT="-v $HOME/.m2/${SERVICE_NAME}:/root/.m2"
-              ;;
-            go)
-              SCAN_IMAGE="golang:1.25.8-bookworm"
-              mkdir -p "$HOME/go/pkg/mod"
-              CACHE_MOUNT="-v $HOME/go/pkg/mod:/go/pkg/mod"
-              ;;
-            node)
-              SCAN_IMAGE="node:20-bookworm"
-              mkdir -p "$HOME/.npm"
-              CACHE_MOUNT="-v $HOME/.npm:/root/.npm"
-              ;;
-          esac
-
-          run_snyk() {
-            docker run --rm \
-              --entrypoint /usr/local/bin/snyk \
-              -e SNYK_TOKEN \
-              -v "${RUNNER_TEMP}/snyk:/usr/local/bin/snyk:ro" \
-              -v "$PWD/${SERVICE_DIR}:/app" \
-              -v "$PWD/reports/snyk:/snyk-reports" \
-              $CACHE_MOUNT \
-              -w /app \
-              "$SCAN_IMAGE" \
-              "$@"
-          }
-
-          run_snyk test \
+          cd "$SERVICE_DIR"
+          "${RUNNER_TEMP}/snyk" test \
             --file="${MANIFEST}" \
             --severity-threshold="${{ env.SNYK_SEVERITY }}" \
-            --json-file-output="/snyk-reports/${SERVICE_NAME}.json"
+            --json-file-output="${REPORT_PATH}"
           SNYK_STATUS=$?
 
-          run_snyk monitor \
+          "${RUNNER_TEMP}/snyk" monitor \
             --file="${MANIFEST}" \
             --project-name="${PROJECT_NAME}" \
             --target-reference="${TARGET_REF}" || true
@@ -155,6 +122,7 @@ jobs:
           severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
           ignore-unfixed: true
           exit-code: "1"
+          cache: true
           format: json
           output: reports/trivy/${{ inputs.service_name }}-source.json
 
@@ -175,6 +143,7 @@ jobs:
           severity: ${{ env.TRIVY_SEVERITY }}
           ignore-unfixed: true
           exit-code: "1"
+          cache: true
           format: json
           output: reports/trivy/${{ inputs.service_name }}-image.json
 
