@@ -24,21 +24,13 @@ on:
       is_pr:
         required: true
         type: boolean
-      dockerhub_user:
-        required: true
-        type: string
-      project:
-        required: true
-        type: string
-      trivy_severity:
-        required: true
-        type: string
-      trivy_source_severity:
-        required: true
-        type: string
-      snyk_severity:
-        required: true
-        type: string
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+  TRIVY_SEVERITY: HIGH,CRITICAL
+  TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
+  SNYK_SEVERITY: high
 
 jobs:
   build-and-test:
@@ -133,7 +125,7 @@ jobs:
       - name: Build Docker image
         run: |
           set -euo pipefail
-          IMAGE_BASE="${{ inputs.dockerhub_user }}/${{ inputs.project }}-${{ inputs.service_image }}"
+          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
           DOCKER_BUILDKIT=1 docker build \
             --cache-from="${IMAGE_BASE}:latest" \
             -t "${IMAGE_BASE}:${{ inputs.image_tag }}" \
@@ -144,7 +136,7 @@ jobs:
         if: ${{ !inputs.is_pr }}
         run: |
           set -euo pipefail
-          IMAGE_BASE="${{ inputs.dockerhub_user }}/${{ inputs.project }}-${{ inputs.service_image }}"
+          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
           docker push "${IMAGE_BASE}:${{ inputs.image_tag }}"
           docker push "${IMAGE_BASE}:latest"
 
@@ -201,7 +193,7 @@ jobs:
           SERVICE_DIR="${{ inputs.service_dir }}"
           SERVICE_TYPE="${{ inputs.service_type }}"
           MANIFEST="${{ inputs.service_manifest }}"
-          PROJECT_NAME="${{ inputs.project }}-${SERVICE_DIR}-dependencies"
+          PROJECT_NAME="${{ env.PROJECT }}-${SERVICE_DIR}-dependencies"
           TARGET_REF="${GITHUB_REF_NAME:-dev}"
 
           mkdir -p reports/snyk
@@ -239,7 +231,7 @@ jobs:
 
           run_snyk test \
             --file="${MANIFEST}" \
-            --severity-threshold="${{ inputs.snyk_severity }}" \
+            --severity-threshold="${{ env.SNYK_SEVERITY }}" \
             --json-file-output="/snyk-reports/${SERVICE_NAME}.json"
           SNYK_STATUS=$?
 
@@ -268,7 +260,7 @@ jobs:
           scan-type: fs
           scan-ref: ./${{ inputs.service_dir }}
           scanners: vuln
-          severity: ${{ inputs.trivy_source_severity }}
+          severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
           ignore-unfixed: true
           exit-code: "1"
           format: json
@@ -287,8 +279,8 @@ jobs:
         uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: image
-          image-ref: ${{ inputs.dockerhub_user }}/${{ inputs.project }}-${{ inputs.service_image }}:${{ inputs.image_tag }}
-          severity: ${{ inputs.trivy_severity }}
+          image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}
+          severity: ${{ env.TRIVY_SEVERITY }}
           ignore-unfixed: true
           exit-code: "1"
           format: json
