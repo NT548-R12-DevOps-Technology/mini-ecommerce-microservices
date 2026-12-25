@@ -81,13 +81,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push RC Docker image (for Trivy scan)
         uses: docker/build-push-action@v6
         with:
           context: ./${{ inputs.service_dir }}
           push: ${{ !inputs.is_pr }}
           tags: |
-            ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}
-            ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:latest
+            ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}-rc
           cache-from: type=gha,scope=${{ inputs.service_name }}
-          cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
+          cache-to: type=gha,mode=min,scope=${{ inputs.service_name }}
