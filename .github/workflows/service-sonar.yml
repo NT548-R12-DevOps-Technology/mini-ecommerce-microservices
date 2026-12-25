@@ -27,6 +27,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache SonarCloud analyzer plugins
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar-${{ inputs.service_type }}
+          restore-keys: |
+            ${{ runner.os }}-sonar-
+
       - name: Setup Java 17
         if: inputs.service_type == 'maven'
         uses: actions/setup-java@v4
@@ -55,9 +63,11 @@ jobs:
             JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
           fi
 
+          mkdir -p "$HOME/.sonar/cache"
           docker run --rm \
             -e SONAR_TOKEN \
             -e SONAR_USER_HOME=/tmp/.sonar \
+            -v "$HOME/.sonar:/tmp/.sonar" \
             -v "$PWD/${{ inputs.service_dir }}:/usr/src" \
             sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1 \
             -Dsonar.host.url="https://sonarcloud.io" \
