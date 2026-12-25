@@ -6,19 +6,23 @@ WORKDIR /app
 
 # Cache dependency
 COPY pom.xml .
-RUN mvn -B dependency:go-offline
+RUN --mount=type=cache,target=/root/.m2 mvn -B dependency:go-offline
 
 # Copy source sau
 COPY src ./src
-RUN mvn -B package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 mvn -B package -DskipTests
 
 # =========================
 # Runtime stage
 # =========================
-FROM eclipse-temurin:17-jre-jammy
+FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 
-COPY --from=build /app/target/*.jar app.jar
+RUN apk --no-cache upgrade && \
+    addgroup -S app && adduser -S app -G app
+
+COPY --from=build --chown=app:app /app/target/*.jar app.jar
+USER app
 
 EXPOSE 8080
 ENTRYPOINT ["java","-jar","app.jar"]

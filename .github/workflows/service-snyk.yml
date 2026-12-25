@@ -24,6 +24,7 @@ jobs:
   snyk:
     name: Snyk
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -63,7 +64,8 @@ jobs:
             exit 0
           fi
 
-          curl -fsSL https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
+            https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
           chmod +x "${RUNNER_TEMP}/snyk"
 
           SERVICE_NAME="${{ inputs.service_name }}"
@@ -76,13 +78,13 @@ jobs:
           REPORT_PATH="$PWD/reports/snyk/${SERVICE_NAME}.json"
 
           cd "$SERVICE_DIR"
-          "${RUNNER_TEMP}/snyk" test \
+          timeout 180 "${RUNNER_TEMP}/snyk" test \
             --file="${MANIFEST}" \
             --severity-threshold="${{ env.SNYK_SEVERITY }}" \
             --json-file-output="${REPORT_PATH}"
           SNYK_STATUS=$?
 
-          "${RUNNER_TEMP}/snyk" monitor \
+          timeout 60 "${RUNNER_TEMP}/snyk" monitor \
             --file="${MANIFEST}" \
             --project-name="${PROJECT_NAME}" \
             --target-reference="${TARGET_REF}" || true
