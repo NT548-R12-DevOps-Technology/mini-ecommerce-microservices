@@ -3,9 +3,13 @@ name: CI Pipeline
 on:
   push:
     branches:
+      - dev
+      - stag
       - main
   pull_request:
     branches:
+      - dev
+      - stag
       - main
   workflow_dispatch:
     inputs:
@@ -158,16 +162,16 @@ jobs:
           done
 
   # =========================================
-  # 3. SERVICE PIPELINES (TEST, BUILD, TRIVY, PUSH)
+  # 3. BUILD & TEST (MATRIX)
   # =========================================
-  service-pipeline:
-    name: Service (${{ matrix.service.name }})
+  build-and-test:
+    name: Build & Test (${{ matrix.service.name }})
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
       needs.detect-changes.outputs.any_service == 'true' &&
       (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    runs-on: ubuntu-latest # Đổi sang self-hosted khi bật runner trên máy SonarQube
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -252,6 +256,79 @@ jobs:
               ;;
           esac
 
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker image
+        env:
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
+          DOCKER_BUILDKIT=1 docker build \
+            --cache-from="${IMAGE_BASE}:latest" \
+            -t "${IMAGE_BASE}:${IMAGE_TAG}" \
+            -t "${IMAGE_BASE}:latest" \
+            "./${{ matrix.service.dir }}"
+
+      - name: Push Docker image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
+          docker push "${IMAGE_BASE}:${IMAGE_TAG}"
+          docker push "${IMAGE_BASE}:latest"
+
+  # =========================================
+  # 4. SECURITY SCAN (MATRIX: SNYK + TRIVY)
+  # =========================================
+  security-scan:
+    name: Security Scan (${{ matrix.service.name }})
+    needs: [detect-changes, build-and-test]
+    if: |
+      needs.detect-changes.outputs.any_service == 'true' &&
+      needs.build-and-test.result == 'success'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Maven dependencies
+        if: matrix.service.type == 'maven'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/${{ matrix.service.name }}
+          key: ${{ runner.os }}-maven-${{ matrix.service.name }}-${{ hashFiles(format('{0}/pom.xml', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-maven-${{ matrix.service.name }}-
+
+      - name: Cache Go modules
+        if: matrix.service.type == 'go'
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ matrix.service.name }}-${{ hashFiles(format('{0}/go.sum', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ matrix.service.name }}-
+
+      - name: Cache npm dependencies
+        if: matrix.service.type == 'node'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ matrix.service.name }}-${{ hashFiles(format('{0}/package-lock.json', matrix.service.dir)) }}
+          restore-keys: |
+            ${{ runner.os }}-npm-${{ matrix.service.name }}-
+
       - name: Snyk Dependency Scan
         continue-on-error: true
         env:
@@ -327,58 +404,6 @@ jobs:
           path: reports/snyk/*.json
           if-no-files-found: ignore
 
-      # - name: SonarQube Analysis
-      #   continue-on-error: true
-      #   env:
-      #     SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'http://10.0.23.10:9000' }}
-      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      #     IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-      #   run: |
-      #     set -euo pipefail
-      #     if [ -z "${SONAR_TOKEN:-}" ]; then
-      #       echo "::warning::SONAR_TOKEN secret is not set; skipping SonarQube analysis."
-      #       exit 0
-      #     fi
-      #
-      #     PROJECT_KEY="${PROJECT}-${{ matrix.service.dir }}"
-      #     JAVA_BINARIES_ARG=""
-      #     if [ "${{ matrix.service.type }}" = "maven" ]; then
-      #       JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
-      #     fi
-      #
-      #     docker run --rm \
-      #       -e SONAR_HOST_URL \
-      #       -e SONAR_TOKEN \
-      #       -e SONAR_USER_HOME=/tmp/.sonar \
-      #       -v "$PWD/${{ matrix.service.dir }}:/usr/src:ro" \
-      #       "${SONAR_SCANNER_IMAGE}" \
-      #       -Dsonar.projectKey="${PROJECT_KEY}" \
-      #       -Dsonar.projectName="${PROJECT_KEY}" \
-      #       -Dsonar.projectVersion="${IMAGE_TAG}" \
-      #       -Dsonar.sources=. \
-      #       -Dsonar.sourceEncoding=UTF-8 \
-      #       -Dsonar.exclusions="target/**,node_modules/**,dist/**,build/**" \
-      #       -Dsonar.working.directory=/tmp/.scannerwork \
-      #       ${JAVA_BINARIES_ARG}
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build Docker image
-        env:
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
-          DOCKER_BUILDKIT=1 docker build \
-            --cache-from="${IMAGE_BASE}:latest" \
-            -t "${IMAGE_BASE}:${IMAGE_TAG}" \
-            -t "${IMAGE_BASE}:latest" \
-            "./${{ matrix.service.dir }}"
-
       - name: Prepare Trivy reports directory
         run: mkdir -p reports/trivy
 
@@ -395,7 +420,15 @@ jobs:
           format: json
           output: reports/trivy/${{ matrix.service.name }}-source.json
 
+      - name: Login to Docker Hub (for Trivy image scan)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Trivy Image Scan
+        if: github.event_name != 'pull_request'
         continue-on-error: true
         uses: aquasecurity/trivy-action@v0.35.0
         with:
@@ -415,34 +448,47 @@ jobs:
           path: reports/trivy/*.json
           if-no-files-found: ignore
 
-      - name: Push Docker image
-        if: github.event_name != 'pull_request'
-        env:
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          IMAGE_BASE="${DOCKERHUB_USER}/${PROJECT}-${{ matrix.service.image }}"
-          docker push "${IMAGE_BASE}:${IMAGE_TAG}"
-          docker push "${IMAGE_BASE}:latest"
-
   # =========================================
-  # 4. GITOPS UPDATE (SERIALIZED)
+  # 5. GITOPS UPDATE (SERIALIZED BY BRANCH -> ENV)
   # =========================================
   gitops-update:
-    name: GitOps Update (stag)
-    needs: [detect-changes, service-pipeline]
+    name: GitOps Update (${{ github.ref_name }})
+    needs: [detect-changes, build-and-test, security-scan]
     if: |
       github.event_name != 'pull_request' &&
       needs.detect-changes.outputs.any_service == 'true' &&
-      needs.service-pipeline.result == 'success'
+      needs.build-and-test.result == 'success' &&
+      needs.security-scan.result == 'success' &&
+      (github.ref_name == 'stag' || github.ref_name == 'main' || (github.ref_name == 'dev' && vars.ENABLE_DEV_GITOPS == 'true'))
     runs-on: ubuntu-latest
     env:
       GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
-      GITOPS_KUSTOMIZATION_PATH: ${{ vars.GITOPS_KUSTOMIZATION_PATH || 'overlays/staging/kustomization.yaml' }}
     concurrency:
-      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}
+      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}-${{ github.ref_name }}
       cancel-in-progress: false
     steps:
+      - name: Resolve target overlay from branch
+        id: target
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            dev)
+              echo "env_name=dev" >> "$GITHUB_OUTPUT"
+              echo "kustomization_path=overlays/dev/kustomization.yaml" >> "$GITHUB_OUTPUT"
+              ;;
+            stag)
+              echo "env_name=stag" >> "$GITHUB_OUTPUT"
+              echo "kustomization_path=overlays/staging/kustomization.yaml" >> "$GITHUB_OUTPUT"
+              ;;
+            main)
+              echo "env_name=prod" >> "$GITHUB_OUTPUT"
+              echo "kustomization_path=overlays/prod/kustomization.yaml" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Unsupported branch for GitOps update: ${GITHUB_REF_NAME}"
+              exit 1
+              ;;
+          esac
+
       - name: Checkout GitOps repository
         uses: actions/checkout@v4
         with:
@@ -455,6 +501,8 @@ jobs:
         env:
           SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
           IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+          TARGET_ENV: ${{ steps.target.outputs.env_name }}
+          GITOPS_KUSTOMIZATION_PATH: ${{ steps.target.outputs.kustomization_path }}
         run: |
           set -euo pipefail
           cd kubernetes-hub
@@ -485,7 +533,7 @@ jobs:
           fi
 
           git add "${GITOPS_KUSTOMIZATION_PATH}"
-          git commit -m "gitops(stag): update images to ${IMAGE_TAG}"
+          git commit -m "gitops(${TARGET_ENV}): update images to ${IMAGE_TAG}"
 
           for attempt in 1 2 3; do
             git pull --rebase origin "${GITOPS_BRANCH}"
@@ -499,11 +547,11 @@ jobs:
           exit 1
 
   # =========================================
-  # 5. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
+  # 6. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, contract-validation, service-pipeline, gitops-update]
+    needs: [detect-changes, contract-validation, build-and-test, security-scan, gitops-update]
     if: always() && (needs.detect-changes.outputs.any_service == 'true' || needs.detect-changes.outputs.build_contracts == 'true')
     runs-on: ubuntu-latest
     steps:
@@ -556,7 +604,7 @@ jobs:
           SNYK_TELEGRAM_BOT_TOKEN: ${{ secrets.SNYK_TELEGRAM_BOT_TOKEN }}
           SNYK_TELEGRAM_CHAT_ID: ${{ secrets.SNYK_TELEGRAM_CHAT_ID }}
           CSV_PATH: ${{ steps.snyk_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          PIPELINE_RESULT: ${{ needs.security-scan.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${SNYK_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${SNYK_TELEGRAM_CHAT_ID:-}" ]; then
@@ -582,7 +630,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           BRANCH_NAME: ${{ github.ref_name }}
           GIT_COMMIT: ${{ github.sha }}
-          TRIVY_PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          TRIVY_PIPELINE_RESULT: ${{ needs.security-scan.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -611,7 +659,7 @@ jobs:
           TRIVY_TELEGRAM_BOT_TOKEN: ${{ secrets.TRIVY_TELEGRAM_BOT_TOKEN }}
           TRIVY_TELEGRAM_CHAT_ID: ${{ secrets.TRIVY_TELEGRAM_CHAT_ID }}
           HTML_PATH: ${{ steps.trivy_report.outputs.path }}
-          PIPELINE_RESULT: ${{ needs.service-pipeline.result }}
+          PIPELINE_RESULT: ${{ needs.security-scan.result }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${TRIVY_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TRIVY_TELEGRAM_CHAT_ID:-}" ]; then
@@ -636,7 +684,8 @@ jobs:
           GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
           GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
           CONTRACT_RESULT: ${{ needs.contract-validation.result }}
-          SERVICE_RESULT: ${{ needs.service-pipeline.result }}
+          SERVICE_RESULT: ${{ needs.build-and-test.result }}
+          SCAN_RESULT: ${{ needs.security-scan.result }}
           GITOPS_RESULT: ${{ needs.gitops-update.result }}
           SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -647,16 +696,16 @@ jobs:
           fi
 
           OVERALL_STATUS="SUCCESS"
-          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${GITOPS_RESULT}" = "failure" ]; then
+          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${SCAN_RESULT}" = "failure" ] || [ "${GITOPS_RESULT}" = "failure" ]; then
             OVERALL_STATUS="FAILURE"
-          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${GITOPS_RESULT}" = "cancelled" ]; then
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${SCAN_RESULT}" = "cancelled" ] || [ "${GITOPS_RESULT}" = "cancelled" ]; then
             OVERALL_STATUS="CANCELLED"
           fi
 
-          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Services: %s | GitOps: %s\nLink: %s' \
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Build: %s | Scan: %s | GitOps: %s\nLink: %s' \
             "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
             "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
-            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${GITOPS_RESULT}" "${BUILD_URL}")"
+            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${SCAN_RESULT}" "${GITOPS_RESULT}" "${BUILD_URL}")"
 
           curl --fail --silent --show-error \
             --retry 3 \
