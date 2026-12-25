@@ -760,7 +760,112 @@ jobs:
             --data-urlencode "text=${MESSAGE}"
 
   # =========================================
-  # 6. GITOPS PROMOTE ON MERGE (STAG & MAIN -> PROD)
+  # 8. GITOPS UPDATE ON DEV (AFTER CI & SCAN)
+  # =========================================
+  gitops-dev:
+    name: GitOps Update (dev)
+    needs:
+      - detect-changes
+      - build-api-gateway
+      - build-user-service
+      - build-product-service
+      - build-inventory-service
+      - build-payment-service
+      - build-order-service
+      - build-frontend
+      - trivy-api-gateway
+      - trivy-user-service
+      - trivy-product-service
+      - trivy-inventory-service
+      - trivy-payment-service
+      - trivy-order-service
+      - trivy-frontend
+    if: |
+      always() &&
+      github.event_name == 'push' &&
+      github.ref_name == 'dev' &&
+      needs.detect-changes.outputs.any_service == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
+    concurrency:
+      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}-dev
+      cancel-in-progress: false
+    steps:
+      - name: Verify all build jobs succeeded
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = [
+              k for k, v in needs.items()
+              if k.startswith("build-") and v.get("result") in ("failure", "cancelled")
+          ]
+          if failed:
+              print(f"Build failed/cancelled for: {failed}; skipping GitOps update for dev.")
+              sys.exit(1)
+          PY
+
+      - name: Checkout GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          ref: ${{ vars.GITOPS_BRANCH || 'main' }}
+          path: kubernetes-hub
+
+      - name: Update image tags in overlays/dev/kustomization.yaml
+        env:
+          SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
+          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
+          GITOPS_KUSTOMIZATION_PATH: overlays/dev/kustomization.yaml
+        run: |
+          set -euo pipefail
+          cd kubernetes-hub
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          services = json.loads(os.environ["SERVICES_JSON"])
+          dockerhub_user = os.environ["DOCKERHUB_USER"]
+          project = os.environ["PROJECT"]
+          image_tag = os.environ["IMAGE_TAG"]
+          kustomization_path = os.environ["GITOPS_KUSTOMIZATION_PATH"]
+
+          for svc in services:
+              image_name = f"{dockerhub_user}/{project}-{svc['image']}"
+              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
+              subprocess.run(
+                  ["yq", "e", "-i", expr, kustomization_path],
+                  check=True,
+              )
+          PY
+
+          if git diff --quiet; then
+            echo "No GitOps changes to commit."
+            exit 0
+          fi
+
+          git add "${GITOPS_KUSTOMIZATION_PATH}"
+          git commit -m "gitops(dev): update images to ${IMAGE_TAG}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${GITOPS_BRANCH}"
+            if git push origin "${GITOPS_BRANCH}"; then
+              echo "GitOps push succeeded on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), retrying..."
+            sleep 2
+          done
+          exit 1
+
+  # =========================================
+  # 9. GITOPS PROMOTE ON MERGE (STAG & MAIN -> PROD)
   # =========================================
   gitops-promote:
     name: GitOps Promote (${{ github.ref_name == 'stag' && 'staging' || 'prod' }})
