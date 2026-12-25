@@ -33,8 +33,8 @@ env:
   SNYK_SEVERITY: high
 
 jobs:
-  security-scan:
-    name: Security Scan (${{ inputs.service_name }})
+  snyk:
+    name: Snyk
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -109,6 +109,22 @@ jobs:
           path: reports/snyk/*.json
           if-no-files-found: ignore
 
+  sonar:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        if: inputs.service_type == 'maven'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
+
       - name: SonarCloud Analysis
         continue-on-error: true
         env:
@@ -144,6 +160,13 @@ jobs:
             -Dsonar.working.directory=/tmp/.scannerwork \
             ${JAVA_BINARIES_ARG}
 
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Prepare Trivy reports directory
         run: mkdir -p reports/trivy
 
@@ -175,6 +198,7 @@ jobs:
         with:
           scan-type: image
           image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}
+          scanners: vuln
           severity: ${{ env.TRIVY_SEVERITY }}
           ignore-unfixed: true
           exit-code: "1"

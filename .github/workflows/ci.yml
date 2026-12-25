@@ -164,7 +164,7 @@ jobs:
   # 3. BUILD & TEST PER SERVICE (COLUMN 3)
   # =========================================
   build-api-gateway:
-    name: Build & Test (api-gateway)
+    name: api-gateway
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -182,7 +182,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-user-service:
-    name: Build & Test (user-service)
+    name: user-service
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -200,7 +200,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-product-service:
-    name: Build & Test (product-service)
+    name: product-service
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -218,7 +218,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-inventory-service:
-    name: Build & Test (inventory-service)
+    name: inventory-service
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -236,7 +236,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-payment-service:
-    name: Build & Test (payment-service)
+    name: payment-service
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -254,7 +254,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-order-service:
-    name: Build & Test (order-service)
+    name: order-service
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -272,7 +272,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   build-frontend:
-    name: Build & Test (frontend)
+    name: frontend
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
@@ -293,7 +293,7 @@ jobs:
   # 4. SECURITY SCAN PER SERVICE (COLUMN 4 - STARTS IMMEDIATELY PER SERVICE)
   # =========================================
   scan-api-gateway:
-    name: Security Scan (api-gateway)
+    name: api-gateway
     needs: [detect-changes, build-api-gateway]
     if: needs.build-api-gateway.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -308,7 +308,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-user-service:
-    name: Security Scan (user-service)
+    name: user-service
     needs: [detect-changes, build-user-service]
     if: needs.build-user-service.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -323,7 +323,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-product-service:
-    name: Security Scan (product-service)
+    name: product-service
     needs: [detect-changes, build-product-service]
     if: needs.build-product-service.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -338,7 +338,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-inventory-service:
-    name: Security Scan (inventory-service)
+    name: inventory-service
     needs: [detect-changes, build-inventory-service]
     if: needs.build-inventory-service.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -353,7 +353,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-payment-service:
-    name: Security Scan (payment-service)
+    name: payment-service
     needs: [detect-changes, build-payment-service]
     if: needs.build-payment-service.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -368,7 +368,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-order-service:
-    name: Security Scan (order-service)
+    name: order-service
     needs: [detect-changes, build-order-service]
     if: needs.build-order-service.result == 'success'
     uses: ./.github/workflows/service-scan.yml
@@ -383,7 +383,7 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   scan-frontend:
-    name: Security Scan (frontend)
+    name: frontend
     needs: [detect-changes, build-frontend]
     if: needs.build-frontend.result == 'success'
     uses: ./.github/workflows/service-scan.yml
