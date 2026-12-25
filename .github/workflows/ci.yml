@@ -1,4 +1,4 @@
-name: CI Pipeline
+name: CI/CD Pipeline
 
 on:
   push:
@@ -9,12 +9,10 @@ on:
   pull_request:
     branches:
       - dev
-      - stag
-      - main
   workflow_dispatch:
     inputs:
       force_all:
-        description: "Force build, test, and scan all services"
+        description: "Force build, test, and scan all services (dev CI)"
         required: false
         default: false
         type: boolean
@@ -22,7 +20,6 @@ on:
 env:
   DOCKERHUB_USER: tienphatng237
   PROJECT: mini-ecommerce
-
   GITOPS_REPO: NT548-R12-DevOps-Technology/kubernetes-hub
 
   TRIVY_SEVERITY: HIGH,CRITICAL
@@ -131,12 +128,14 @@ jobs:
           PY
 
   # =========================================
-  # 2. CONTRACT VALIDATION
+  # 2. CONTRACT VALIDATION (DEV CI ONLY)
   # =========================================
   contract-validation:
     name: Contract Validation
     needs: detect-changes
-    if: needs.detect-changes.outputs.build_contracts == 'true' || needs.detect-changes.outputs.any_service == 'true'
+    if: |
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      (needs.detect-changes.outputs.build_contracts == 'true' || needs.detect-changes.outputs.any_service == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -162,13 +161,14 @@ jobs:
           done
 
   # =========================================
-  # 3. BUILD & TEST (MATRIX)
+  # 3. BUILD & TEST (DEV CI ONLY - MATRIX)
   # =========================================
   build-and-test:
     name: Build & Test (${{ matrix.service.name }})
     needs: [detect-changes, contract-validation]
     if: |
       always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
       needs.detect-changes.outputs.any_service == 'true' &&
       (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     runs-on: ubuntu-latest
@@ -285,12 +285,13 @@ jobs:
           docker push "${IMAGE_BASE}:latest"
 
   # =========================================
-  # 4. SECURITY SCAN (MATRIX: SNYK + TRIVY)
+  # 4. SECURITY SCAN (DEV CI ONLY - MATRIX)
   # =========================================
   security-scan:
     name: Security Scan (${{ matrix.service.name }})
     needs: [detect-changes, build-and-test]
     if: |
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
       needs.detect-changes.outputs.any_service == 'true' &&
       needs.build-and-test.result == 'success'
     runs-on: ubuntu-latest
@@ -348,7 +349,7 @@ jobs:
           SERVICE_TYPE="${{ matrix.service.type }}"
           MANIFEST="${{ matrix.service.manifest }}"
           PROJECT_NAME="${PROJECT}-${SERVICE_DIR}-dependencies"
-          TARGET_REF="${GITHUB_REF_NAME:-main}"
+          TARGET_REF="${GITHUB_REF_NAME:-dev}"
 
           mkdir -p reports/snyk
 
@@ -449,110 +450,15 @@ jobs:
           if-no-files-found: ignore
 
   # =========================================
-  # 5. GITOPS UPDATE (SERIALIZED BY BRANCH -> ENV)
-  # =========================================
-  gitops-update:
-    name: GitOps Update (${{ github.ref_name }})
-    needs: [detect-changes, build-and-test, security-scan]
-    if: |
-      github.event_name != 'pull_request' &&
-      needs.detect-changes.outputs.any_service == 'true' &&
-      needs.build-and-test.result == 'success' &&
-      needs.security-scan.result == 'success' &&
-      (github.ref_name == 'stag' || github.ref_name == 'main' || (github.ref_name == 'dev' && vars.ENABLE_DEV_GITOPS == 'true'))
-    runs-on: ubuntu-latest
-    env:
-      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
-    concurrency:
-      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}-${{ github.ref_name }}
-      cancel-in-progress: false
-    steps:
-      - name: Resolve target overlay from branch
-        id: target
-        run: |
-          case "${GITHUB_REF_NAME}" in
-            dev)
-              echo "env_name=dev" >> "$GITHUB_OUTPUT"
-              echo "kustomization_path=overlays/dev/kustomization.yaml" >> "$GITHUB_OUTPUT"
-              ;;
-            stag)
-              echo "env_name=stag" >> "$GITHUB_OUTPUT"
-              echo "kustomization_path=overlays/staging/kustomization.yaml" >> "$GITHUB_OUTPUT"
-              ;;
-            main)
-              echo "env_name=prod" >> "$GITHUB_OUTPUT"
-              echo "kustomization_path=overlays/prod/kustomization.yaml" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "Unsupported branch for GitOps update: ${GITHUB_REF_NAME}"
-              exit 1
-              ;;
-          esac
-
-      - name: Checkout GitOps repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.GITOPS_REPO }}
-          token: ${{ secrets.GITOPS_TOKEN }}
-          ref: ${{ vars.GITOPS_BRANCH || 'main' }}
-          path: kubernetes-hub
-
-      - name: Update image tags in kustomization.yaml
-        env:
-          SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
-          IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
-          TARGET_ENV: ${{ steps.target.outputs.env_name }}
-          GITOPS_KUSTOMIZATION_PATH: ${{ steps.target.outputs.kustomization_path }}
-        run: |
-          set -euo pipefail
-          cd kubernetes-hub
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          python3 - <<'PY'
-          import json, os, subprocess
-
-          services = json.loads(os.environ["SERVICES_JSON"])
-          dockerhub_user = os.environ["DOCKERHUB_USER"]
-          project = os.environ["PROJECT"]
-          image_tag = os.environ["IMAGE_TAG"]
-          kustomization_path = os.environ["GITOPS_KUSTOMIZATION_PATH"]
-
-          for svc in services:
-              image_name = f"{dockerhub_user}/{project}-{svc['image']}"
-              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
-              subprocess.run(
-                  ["yq", "e", "-i", expr, kustomization_path],
-                  check=True,
-              )
-          PY
-
-          if git diff --quiet; then
-            echo "No GitOps changes to commit."
-            exit 0
-          fi
-
-          git add "${GITOPS_KUSTOMIZATION_PATH}"
-          git commit -m "gitops(${TARGET_ENV}): update images to ${IMAGE_TAG}"
-
-          for attempt in 1 2 3; do
-            git pull --rebase origin "${GITOPS_BRANCH}"
-            if git push origin "${GITOPS_BRANCH}"; then
-              echo "GitOps push succeeded on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push failed (attempt ${attempt}), retrying..."
-            sleep 2
-          done
-          exit 1
-
-  # =========================================
-  # 6. PUBLISH SECURITY REPORTS & NOTIFY TELEGRAM
+  # 5. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
   # =========================================
   publish-reports:
     name: Publish Security Reports
-    needs: [detect-changes, contract-validation, build-and-test, security-scan, gitops-update]
-    if: always() && (needs.detect-changes.outputs.any_service == 'true' || needs.detect-changes.outputs.build_contracts == 'true')
+    needs: [detect-changes, contract-validation, build-and-test, security-scan]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      (needs.detect-changes.outputs.any_service == 'true' || needs.detect-changes.outputs.build_contracts == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -686,7 +592,6 @@ jobs:
           CONTRACT_RESULT: ${{ needs.contract-validation.result }}
           SERVICE_RESULT: ${{ needs.build-and-test.result }}
           SCAN_RESULT: ${{ needs.security-scan.result }}
-          GITOPS_RESULT: ${{ needs.gitops-update.result }}
           SHORT_SHA: ${{ needs.detect-changes.outputs.image_tag }}
           BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -696,16 +601,164 @@ jobs:
           fi
 
           OVERALL_STATUS="SUCCESS"
-          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${SCAN_RESULT}" = "failure" ] || [ "${GITOPS_RESULT}" = "failure" ]; then
+          if [ "${CONTRACT_RESULT}" = "failure" ] || [ "${SERVICE_RESULT}" = "failure" ] || [ "${SCAN_RESULT}" = "failure" ]; then
             OVERALL_STATUS="FAILURE"
-          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${SCAN_RESULT}" = "cancelled" ] || [ "${GITOPS_RESULT}" = "cancelled" ]; then
+          elif [ "${CONTRACT_RESULT}" = "cancelled" ] || [ "${SERVICE_RESULT}" = "cancelled" ] || [ "${SCAN_RESULT}" = "cancelled" ]; then
             OVERALL_STATUS="CANCELLED"
           fi
 
-          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Build: %s | Scan: %s | GitOps: %s\nLink: %s' \
+          MESSAGE="$(printf 'CI %s | %s #%s\nBranch: %s (%s)\nActor: %s\nContracts: %s | Build: %s | Scan: %s\nLink: %s' \
             "${OVERALL_STATUS}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
             "${GITHUB_REF_NAME:-unknown}" "${SHORT_SHA}" "${GITHUB_ACTOR}" \
-            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${SCAN_RESULT}" "${GITOPS_RESULT}" "${BUILD_URL}")"
+            "${CONTRACT_RESULT}" "${SERVICE_RESULT}" "${SCAN_RESULT}" "${BUILD_URL}")"
+
+          curl --fail --silent --show-error \
+            --retry 3 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --request POST \
+            "https://api.telegram.org/bot${GHA_TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${GHA_TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MESSAGE}"
+
+  # =========================================
+  # 6. GITOPS PROMOTE ON MERGE (STAG & MAIN -> PROD)
+  # =========================================
+  gitops-promote:
+    name: GitOps Promote (${{ github.ref_name == 'stag' && 'staging' || 'prod' }})
+    needs: detect-changes
+    if: |
+      github.event_name == 'push' &&
+      (github.ref_name == 'stag' || github.ref_name == 'main') &&
+      needs.detect-changes.outputs.any_service == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
+    concurrency:
+      group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout app repository (to resolve source image tag)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Resolve built image tag from merge/commit
+        id: resolve_tag
+        env:
+          SVCS: ${{ needs.detect-changes.outputs.services }}
+        run: |
+          set -euo pipefail
+          HEAD_TAG="$(git rev-parse --short=7 HEAD)"
+          PARENT2_TAG=""
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            PARENT2_TAG="$(git rev-parse --short=7 HEAD^2)"
+          fi
+
+          # Prefer HEAD tag if already pushed; otherwise use merged dev commit tag (HEAD^2), else fallback to latest.
+          FIRST_IMAGE="$(python3 -c 'import json, os; svcs = json.loads(os.environ["SVCS"]); print(f"{os.environ[\"DOCKERHUB_USER\"]}/{os.environ[\"PROJECT\"]}-{svcs[0][\"image\"]}")')"
+
+          if docker manifest inspect "${FIRST_IMAGE}:${HEAD_TAG}" >/dev/null 2>&1; then
+            RESOLVED_TAG="${HEAD_TAG}"
+          elif [ -n "${PARENT2_TAG}" ] && docker manifest inspect "${FIRST_IMAGE}:${PARENT2_TAG}" >/dev/null 2>&1; then
+            RESOLVED_TAG="${PARENT2_TAG}"
+          else
+            echo "::warning::Tag ${HEAD_TAG} (and ${PARENT2_TAG:-none}) not found on Docker Hub; falling back to 'latest'."
+            RESOLVED_TAG="latest"
+          fi
+
+          if [ "${GITHUB_REF_NAME}" = "stag" ]; then
+            echo "env_name=stag" >> "$GITHUB_OUTPUT"
+            echo "kustomization_path=overlays/staging/kustomization.yaml" >> "$GITHUB_OUTPUT"
+          else
+            echo "env_name=prod" >> "$GITHUB_OUTPUT"
+            echo "kustomization_path=overlays/prod/kustomization.yaml" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "image_tag=${RESOLVED_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved image tag: ${RESOLVED_TAG}"
+
+      - name: Checkout GitOps repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+          ref: ${{ vars.GITOPS_BRANCH || 'main' }}
+          path: kubernetes-hub
+
+      - name: Update image tags in kustomization.yaml
+        env:
+          SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
+          IMAGE_TAG: ${{ steps.resolve_tag.outputs.image_tag }}
+          TARGET_ENV: ${{ steps.resolve_tag.outputs.env_name }}
+          GITOPS_KUSTOMIZATION_PATH: ${{ steps.resolve_tag.outputs.kustomization_path }}
+        run: |
+          set -euo pipefail
+          cd kubernetes-hub
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          services = json.loads(os.environ["SERVICES_JSON"])
+          dockerhub_user = os.environ["DOCKERHUB_USER"]
+          project = os.environ["PROJECT"]
+          image_tag = os.environ["IMAGE_TAG"]
+          kustomization_path = os.environ["GITOPS_KUSTOMIZATION_PATH"]
+
+          for svc in services:
+              image_name = f"{dockerhub_user}/{project}-{svc['image']}"
+              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
+              subprocess.run(
+                  ["yq", "e", "-i", expr, kustomization_path],
+                  check=True,
+              )
+          PY
+
+          if git diff --quiet; then
+            echo "No GitOps changes to commit."
+            exit 0
+          fi
+
+          git add "${GITOPS_KUSTOMIZATION_PATH}"
+          git commit -m "gitops(${TARGET_ENV}): promote images to ${IMAGE_TAG}"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${GITOPS_BRANCH}"
+            if git push origin "${GITOPS_BRANCH}"; then
+              echo "GitOps push succeeded on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), retrying..."
+            sleep 2
+          done
+          exit 1
+
+      - name: Send Promote Notification to Telegram
+        if: always()
+        continue-on-error: true
+        env:
+          GHA_TELEGRAM_BOT_TOKEN: ${{ secrets.GHA_TELEGRAM_BOT_TOKEN }}
+          GHA_TELEGRAM_CHAT_ID: ${{ secrets.GHA_TELEGRAM_CHAT_ID }}
+          TARGET_ENV: ${{ steps.resolve_tag.outputs.env_name }}
+          IMAGE_TAG: ${{ steps.resolve_tag.outputs.image_tag }}
+          JOB_STATUS: ${{ job.status }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${GHA_TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${GHA_TELEGRAM_CHAT_ID:-}" ]; then
+            exit 0
+          fi
+
+          MESSAGE="$(printf 'GitOps Promote (%s) %s | %s #%s\nBranch: %s | Tag: %s\nActor: %s\nLink: %s' \
+            "${TARGET_ENV}" "${JOB_STATUS^^}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_NUMBER}" \
+            "${GITHUB_REF_NAME}" "${IMAGE_TAG}" "${GITHUB_ACTOR}" "${BUILD_URL}")"
 
           curl --fail --silent --show-error \
             --retry 3 \
