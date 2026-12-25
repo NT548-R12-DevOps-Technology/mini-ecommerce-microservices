@@ -1,0 +1,72 @@
+name: Service SonarCloud Scan (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        required: true
+        type: string
+      service_dir:
+        required: true
+        type: string
+      service_type:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+
+env:
+  PROJECT: mini-ecommerce
+
+jobs:
+  sonar:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        if: inputs.service_type == 'maven'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
+
+      - name: SonarCloud Analysis
+        continue-on-error: true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORG: ${{ secrets.SONAR_ORGANIZATION }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SONAR_TOKEN:-}" ] || [ -z "${SONAR_ORG:-}" ]; then
+            echo "::warning::SONAR_TOKEN or SONAR_ORGANIZATION secret is not set; skipping SonarCloud analysis."
+            exit 0
+          fi
+
+          PROJECT_KEY="${SONAR_ORG}_${{ env.PROJECT }}-${{ inputs.service_dir }}"
+          JAVA_BINARIES_ARG=""
+          if [ "${{ inputs.service_type }}" = "maven" ]; then
+            (cd "${{ inputs.service_dir }}" && mvn -B compile -DskipTests -q)
+            JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
+          fi
+
+          docker run --rm \
+            -e SONAR_TOKEN \
+            -e SONAR_USER_HOME=/tmp/.sonar \
+            -v "$PWD/${{ inputs.service_dir }}:/usr/src" \
+            sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1 \
+            -Dsonar.host.url="https://sonarcloud.io" \
+            -Dsonar.organization="${SONAR_ORG}" \
+            -Dsonar.projectKey="${PROJECT_KEY}" \
+            -Dsonar.projectName="${{ env.PROJECT }}-${{ inputs.service_dir }}" \
+            -Dsonar.projectVersion="${{ inputs.image_tag }}" \
+            -Dsonar.sources=. \
+            -Dsonar.sourceEncoding=UTF-8 \
+            -Dsonar.exclusions="target/**,node_modules/**,dist/**,build/**" \
+            -Dsonar.working.directory=/tmp/.scannerwork \
+            ${JAVA_BINARIES_ARG}

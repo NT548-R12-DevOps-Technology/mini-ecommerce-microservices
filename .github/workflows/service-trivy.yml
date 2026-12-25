@@ -1,0 +1,81 @@
+name: Service Trivy Scan (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        required: true
+        type: string
+      service_dir:
+        required: true
+        type: string
+      service_image:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      is_pr:
+        required: true
+        type: boolean
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+  TRIVY_SEVERITY: HIGH,CRITICAL
+  TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
+
+jobs:
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Trivy reports directory
+        run: mkdir -p reports/trivy
+
+      - name: Trivy Source Scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          scan-type: fs
+          scan-ref: ./${{ inputs.service_dir }}
+          scanners: vuln
+          severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
+          ignore-unfixed: true
+          exit-code: "1"
+          cache: true
+          format: json
+          output: reports/trivy/${{ inputs.service_name }}-source.json
+
+      - name: Login to Docker Hub (for Trivy image scan)
+        if: ${{ !inputs.is_pr }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Trivy Image Scan
+        if: ${{ !inputs.is_pr }}
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}
+          scanners: vuln
+          severity: ${{ env.TRIVY_SEVERITY }}
+          ignore-unfixed: true
+          exit-code: "1"
+          cache: true
+          format: json
+          output: reports/trivy/${{ inputs.service_name }}-image.json
+
+      - name: Upload Trivy JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ inputs.service_name }}
+          path: reports/trivy/*.json
+          if-no-files-found: ignore

@@ -1,0 +1,98 @@
+name: Service Snyk Scan (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        required: true
+        type: string
+      service_dir:
+        required: true
+        type: string
+      service_type:
+        required: true
+        type: string
+      service_manifest:
+        required: true
+        type: string
+
+env:
+  PROJECT: mini-ecommerce
+  SNYK_SEVERITY: high
+
+jobs:
+  snyk:
+    name: Snyk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        if: inputs.service_type == 'maven'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
+
+      - name: Setup Go
+        if: inputs.service_type == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ inputs.service_dir }}/go.mod
+          cache-dependency-path: ${{ inputs.service_dir }}/go.sum
+
+      - name: Setup Node.js 20
+        if: inputs.service_type == 'node'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ${{ inputs.service_dir }}/package-lock.json
+
+      - name: Snyk Dependency Scan
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          set +e
+          if [ -z "${SNYK_TOKEN:-}" ]; then
+            echo "::warning::SNYK_TOKEN secret is not set; skipping Snyk dependency scan."
+            exit 0
+          fi
+
+          curl -fsSL https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
+          chmod +x "${RUNNER_TEMP}/snyk"
+
+          SERVICE_NAME="${{ inputs.service_name }}"
+          SERVICE_DIR="${{ inputs.service_dir }}"
+          MANIFEST="${{ inputs.service_manifest }}"
+          PROJECT_NAME="${{ env.PROJECT }}-${SERVICE_DIR}-dependencies"
+          TARGET_REF="${GITHUB_REF_NAME:-dev}"
+
+          mkdir -p reports/snyk
+          REPORT_PATH="$PWD/reports/snyk/${SERVICE_NAME}.json"
+
+          cd "$SERVICE_DIR"
+          "${RUNNER_TEMP}/snyk" test \
+            --file="${MANIFEST}" \
+            --severity-threshold="${{ env.SNYK_SEVERITY }}" \
+            --json-file-output="${REPORT_PATH}"
+          SNYK_STATUS=$?
+
+          "${RUNNER_TEMP}/snyk" monitor \
+            --file="${MANIFEST}" \
+            --project-name="${PROJECT_NAME}" \
+            --target-reference="${TARGET_REF}" || true
+
+          exit "$SNYK_STATUS"
+
+      - name: Upload Snyk JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snyk-reports-${{ inputs.service_name }}
+          path: reports/snyk/*.json
+          if-no-files-found: ignore
