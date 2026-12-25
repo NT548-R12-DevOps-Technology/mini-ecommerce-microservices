@@ -271,12 +271,16 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   # =========================================
-  # 4. SNYK SCAN PER SERVICE (PARALLEL WITH SONAR & TRIVY)
+  # 4. SNYK SCAN PER SERVICE (PARALLEL WITH BUILD & SONAR)
   # =========================================
   snyk-api-gateway:
     name: api-gateway
-    needs: [detect-changes, build-api-gateway]
-    if: always() && needs.build-api-gateway.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"api-gateway"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -287,8 +291,12 @@ jobs:
 
   snyk-user-service:
     name: user-service
-    needs: [detect-changes, build-user-service]
-    if: always() && needs.build-user-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"user-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -299,8 +307,12 @@ jobs:
 
   snyk-product-service:
     name: product-service
-    needs: [detect-changes, build-product-service]
-    if: always() && needs.build-product-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"product-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -311,8 +323,12 @@ jobs:
 
   snyk-payment-service:
     name: payment-service
-    needs: [detect-changes, build-payment-service]
-    if: always() && needs.build-payment-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"payment-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -323,8 +339,12 @@ jobs:
 
   snyk-order-service:
     name: order-service
-    needs: [detect-changes, build-order-service]
-    if: always() && needs.build-order-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"order-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -335,8 +355,12 @@ jobs:
 
   snyk-frontend:
     name: frontend
-    needs: [detect-changes, build-frontend]
-    if: always() && needs.build-frontend.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"frontend"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -346,12 +370,16 @@ jobs:
       service_manifest: package.json
 
   # =========================================
-  # 5. SONARCLOUD PER SERVICE (PARALLEL WITH SNYK & TRIVY)
+  # 5. SONARCLOUD PER SERVICE (PARALLEL WITH BUILD & SNYK)
   # =========================================
   sonar-api-gateway:
     name: api-gateway
-    needs: [detect-changes, build-api-gateway]
-    if: always() && needs.build-api-gateway.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"api-gateway"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -362,8 +390,12 @@ jobs:
 
   sonar-user-service:
     name: user-service
-    needs: [detect-changes, build-user-service]
-    if: always() && needs.build-user-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"user-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -374,8 +406,12 @@ jobs:
 
   sonar-product-service:
     name: product-service
-    needs: [detect-changes, build-product-service]
-    if: always() && needs.build-product-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"product-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -386,8 +422,12 @@ jobs:
 
   sonar-payment-service:
     name: payment-service
-    needs: [detect-changes, build-payment-service]
-    if: always() && needs.build-payment-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"payment-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -398,8 +438,12 @@ jobs:
 
   sonar-order-service:
     name: order-service
-    needs: [detect-changes, build-order-service]
-    if: always() && needs.build-order-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"order-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -410,8 +454,12 @@ jobs:
 
   sonar-frontend:
     name: frontend
-    needs: [detect-changes, build-frontend]
-    if: always() && needs.build-frontend.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"frontend"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -421,7 +469,7 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
   # =========================================
-  # 6. TRIVY SCAN PER SERVICE (PARALLEL WITH SNYK & SONARCLOUD)
+  # 6. TRIVY SCAN PER SERVICE (AFTER BUILD & TEST)
   # =========================================
   trivy-api-gateway:
     name: api-gateway
