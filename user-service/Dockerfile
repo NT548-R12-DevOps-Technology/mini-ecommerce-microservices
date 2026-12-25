@@ -29,3 +29,5 @@ EXPOSE 8080
 CMD ["./user-service"]
 
 # trigger CI/CD test
+
+# trigger single-service CI test
