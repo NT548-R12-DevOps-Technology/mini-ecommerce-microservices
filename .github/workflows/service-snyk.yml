@@ -64,7 +64,7 @@ jobs:
             exit 0
           fi
 
-          curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 60 \
             https://static.snyk.io/cli/latest/snyk-linux -o "${RUNNER_TEMP}/snyk"
           chmod +x "${RUNNER_TEMP}/snyk"
 
