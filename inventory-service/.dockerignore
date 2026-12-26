@@ -1,0 +1,7 @@
+.git
+*.log
+.idea
+.vscode
+README.md
+Dockerfile*
+inventory-service

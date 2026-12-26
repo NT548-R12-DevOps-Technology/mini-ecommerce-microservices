@@ -79,7 +79,7 @@ jobs:
             IS_CI_CHANGE="false"
             while IFS= read -r file; do
               [ -z "$file" ] && continue
-              if [[ "$file" == .github/workflows/ci.yml || "$file" == .github/workflows/service-build.yml || "$file" == .github/workflows/service-snyk.yml || "$file" == .github/workflows/service-sonar.yml || "$file" == .github/workflows/service-trivy.yml ]]; then
+              if [[ "$file" == .github/workflows/ci.yml || "$file" == .github/workflows/service-build.yml || "$file" == .github/workflows/service-snyk.yml || "$file" == .github/workflows/service-sonar.yml || "$file" == .github/workflows/service-trivy.yml || "$file" == .github/workflows/service-push.yml ]]; then
                 IS_CI_CHANGE="true"
                 break
               fi
@@ -97,7 +97,6 @@ jobs:
               {"name": "api-gateway",       "dir": "api-gateway",       "image": "api-gateway",       "type": "maven", "manifest": "pom.xml"},
               {"name": "user-service",      "dir": "user-service",      "image": "user-service",      "type": "go",    "manifest": "go.mod"},
               {"name": "product-service",   "dir": "product-service",   "image": "product-service",   "type": "maven", "manifest": "pom.xml"},
-              {"name": "inventory-service", "dir": "inventory-service", "image": "inventory-service", "type": "go",    "manifest": "go.mod"},
               {"name": "payment-service",   "dir": "payment-service",   "image": "payment-service",   "type": "maven", "manifest": "pom.xml"},
               {"name": "order-service",     "dir": "order-service",     "image": "order-service",     "type": "maven", "manifest": "pom.xml"},
               {"name": "frontend",          "dir": "front-end",         "image": "frontend",          "type": "node",  "manifest": "package.json"},
@@ -217,24 +216,6 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
 
-  build-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, contract-validation]
-    if: |
-      always() &&
-      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
-      contains(needs.detect-changes.outputs.services, '"inventory-service"') &&
-      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
-    uses: ./.github/workflows/service-build.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_image: inventory-service
-      service_type: go
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-      is_pr: ${{ github.event_name == 'pull_request' }}
-
   build-payment-service:
     name: payment-service
     needs: [detect-changes, contract-validation]
@@ -290,12 +271,16 @@ jobs:
       is_pr: ${{ github.event_name == 'pull_request' }}
 
   # =========================================
-  # 4. SNYK SCAN PER SERVICE (COLUMN 4)
+  # 4. SNYK SCAN PER SERVICE (PARALLEL WITH BUILD & SONAR)
   # =========================================
   snyk-api-gateway:
     name: api-gateway
-    needs: [detect-changes, build-api-gateway]
-    if: needs.build-api-gateway.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"api-gateway"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -306,8 +291,12 @@ jobs:
 
   snyk-user-service:
     name: user-service
-    needs: [detect-changes, build-user-service]
-    if: needs.build-user-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"user-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -318,8 +307,12 @@ jobs:
 
   snyk-product-service:
     name: product-service
-    needs: [detect-changes, build-product-service]
-    if: needs.build-product-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"product-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -328,22 +321,14 @@ jobs:
       service_type: maven
       service_manifest: pom.xml
 
-  snyk-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, build-inventory-service]
-    if: needs.build-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-snyk.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_type: go
-      service_manifest: go.mod
-
   snyk-payment-service:
     name: payment-service
-    needs: [detect-changes, build-payment-service]
-    if: needs.build-payment-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"payment-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -354,8 +339,12 @@ jobs:
 
   snyk-order-service:
     name: order-service
-    needs: [detect-changes, build-order-service]
-    if: needs.build-order-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"order-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -366,8 +355,12 @@ jobs:
 
   snyk-frontend:
     name: frontend
-    needs: [detect-changes, build-frontend]
-    if: needs.build-frontend.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"frontend"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-snyk.yml
     secrets: inherit
     with:
@@ -377,12 +370,16 @@ jobs:
       service_manifest: package.json
 
   # =========================================
-  # 5. SONARCLOUD PER SERVICE (COLUMN 5)
+  # 5. SONARCLOUD PER SERVICE (PARALLEL WITH BUILD & SNYK)
   # =========================================
   sonar-api-gateway:
     name: api-gateway
-    needs: [detect-changes, snyk-api-gateway]
-    if: always() && needs.snyk-api-gateway.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"api-gateway"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -393,8 +390,12 @@ jobs:
 
   sonar-user-service:
     name: user-service
-    needs: [detect-changes, snyk-user-service]
-    if: always() && needs.snyk-user-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"user-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -405,8 +406,12 @@ jobs:
 
   sonar-product-service:
     name: product-service
-    needs: [detect-changes, snyk-product-service]
-    if: always() && needs.snyk-product-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"product-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -415,22 +420,14 @@ jobs:
       service_type: maven
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
-  sonar-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, snyk-inventory-service]
-    if: always() && needs.snyk-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-sonar.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_type: go
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-
   sonar-payment-service:
     name: payment-service
-    needs: [detect-changes, snyk-payment-service]
-    if: always() && needs.snyk-payment-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"payment-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -441,8 +438,12 @@ jobs:
 
   sonar-order-service:
     name: order-service
-    needs: [detect-changes, snyk-order-service]
-    if: always() && needs.snyk-order-service.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"order-service"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -453,8 +454,12 @@ jobs:
 
   sonar-frontend:
     name: frontend
-    needs: [detect-changes, snyk-frontend]
-    if: always() && needs.snyk-frontend.result == 'success'
+    needs: [detect-changes, contract-validation]
+    if: |
+      always() &&
+      (github.ref_name == 'dev' || github.base_ref == 'dev' || github.event_name == 'workflow_dispatch') &&
+      contains(needs.detect-changes.outputs.services, '"frontend"') &&
+      (needs.contract-validation.result == 'success' || needs.contract-validation.result == 'skipped')
     uses: ./.github/workflows/service-sonar.yml
     secrets: inherit
     with:
@@ -464,12 +469,12 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
   # =========================================
-  # 6. TRIVY SCAN PER SERVICE (COLUMN 6)
+  # 6. TRIVY SCAN PER SERVICE (AFTER BUILD, SNYK & SONAR)
   # =========================================
   trivy-api-gateway:
     name: api-gateway
-    needs: [detect-changes, sonar-api-gateway]
-    if: always() && needs.sonar-api-gateway.result == 'success'
+    needs: [detect-changes, build-api-gateway, snyk-api-gateway, sonar-api-gateway]
+    if: always() && needs.build-api-gateway.result == 'success' && needs.snyk-api-gateway.result == 'success' && needs.sonar-api-gateway.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -481,8 +486,8 @@ jobs:
 
   trivy-user-service:
     name: user-service
-    needs: [detect-changes, sonar-user-service]
-    if: always() && needs.sonar-user-service.result == 'success'
+    needs: [detect-changes, build-user-service, snyk-user-service, sonar-user-service]
+    if: always() && needs.build-user-service.result == 'success' && needs.snyk-user-service.result == 'success' && needs.sonar-user-service.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -494,8 +499,8 @@ jobs:
 
   trivy-product-service:
     name: product-service
-    needs: [detect-changes, sonar-product-service]
-    if: always() && needs.sonar-product-service.result == 'success'
+    needs: [detect-changes, build-product-service, snyk-product-service, sonar-product-service]
+    if: always() && needs.build-product-service.result == 'success' && needs.snyk-product-service.result == 'success' && needs.sonar-product-service.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -505,23 +510,10 @@ jobs:
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
 
-  trivy-inventory-service:
-    name: inventory-service
-    needs: [detect-changes, sonar-inventory-service]
-    if: always() && needs.sonar-inventory-service.result == 'success'
-    uses: ./.github/workflows/service-trivy.yml
-    secrets: inherit
-    with:
-      service_name: inventory-service
-      service_dir: inventory-service
-      service_image: inventory-service
-      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
-      is_pr: ${{ github.event_name == 'pull_request' }}
-
   trivy-payment-service:
     name: payment-service
-    needs: [detect-changes, sonar-payment-service]
-    if: always() && needs.sonar-payment-service.result == 'success'
+    needs: [detect-changes, build-payment-service, snyk-payment-service, sonar-payment-service]
+    if: always() && needs.build-payment-service.result == 'success' && needs.snyk-payment-service.result == 'success' && needs.sonar-payment-service.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -533,8 +525,8 @@ jobs:
 
   trivy-order-service:
     name: order-service
-    needs: [detect-changes, sonar-order-service]
-    if: always() && needs.sonar-order-service.result == 'success'
+    needs: [detect-changes, build-order-service, snyk-order-service, sonar-order-service]
+    if: always() && needs.build-order-service.result == 'success' && needs.snyk-order-service.result == 'success' && needs.sonar-order-service.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -546,8 +538,8 @@ jobs:
 
   trivy-frontend:
     name: frontend
-    needs: [detect-changes, sonar-frontend]
-    if: always() && needs.sonar-frontend.result == 'success'
+    needs: [detect-changes, build-frontend, snyk-frontend, sonar-frontend]
+    if: always() && needs.build-frontend.result == 'success' && needs.snyk-frontend.result == 'success' && needs.sonar-frontend.result == 'success'
     uses: ./.github/workflows/service-trivy.yml
     secrets: inherit
     with:
@@ -556,6 +548,75 @@ jobs:
       service_image: frontend
       image_tag: ${{ needs.detect-changes.outputs.image_tag }}
       is_pr: ${{ github.event_name == 'pull_request' }}
+
+  # =========================================
+  # 7. PUSH RELEASE IMAGE AFTER TRIVY SCAN
+  # =========================================
+  push-api-gateway:
+    name: api-gateway
+    needs: [detect-changes, trivy-api-gateway]
+    if: github.event_name != 'pull_request' && needs.trivy-api-gateway.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: api-gateway
+      service_image: api-gateway
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+
+  push-user-service:
+    name: user-service
+    needs: [detect-changes, trivy-user-service]
+    if: github.event_name != 'pull_request' && needs.trivy-user-service.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: user-service
+      service_image: user-service
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+
+  push-product-service:
+    name: product-service
+    needs: [detect-changes, trivy-product-service]
+    if: github.event_name != 'pull_request' && needs.trivy-product-service.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: product-service
+      service_image: product-service
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+
+  push-payment-service:
+    name: payment-service
+    needs: [detect-changes, trivy-payment-service]
+    if: github.event_name != 'pull_request' && needs.trivy-payment-service.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: payment-service
+      service_image: payment-service
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+
+  push-order-service:
+    name: order-service
+    needs: [detect-changes, trivy-order-service]
+    if: github.event_name != 'pull_request' && needs.trivy-order-service.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: order-service
+      service_image: order-service
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
+
+  push-frontend:
+    name: frontend
+    needs: [detect-changes, trivy-frontend]
+    if: github.event_name != 'pull_request' && needs.trivy-frontend.result == 'success'
+    uses: ./.github/workflows/service-push.yml
+    secrets: inherit
+    with:
+      service_name: frontend
+      service_image: frontend
+      image_tag: ${{ needs.detect-changes.outputs.image_tag }}
 
   # =========================================
   # 7. PUBLISH SECURITY REPORTS & TELEGRAM (DEV CI)
@@ -568,28 +629,24 @@ jobs:
       - build-api-gateway
       - build-user-service
       - build-product-service
-      - build-inventory-service
       - build-payment-service
       - build-order-service
       - build-frontend
       - snyk-api-gateway
       - snyk-user-service
       - snyk-product-service
-      - snyk-inventory-service
       - snyk-payment-service
       - snyk-order-service
       - snyk-frontend
       - sonar-api-gateway
       - sonar-user-service
       - sonar-product-service
-      - sonar-inventory-service
       - sonar-payment-service
       - sonar-order-service
       - sonar-frontend
       - trivy-api-gateway
       - trivy-user-service
       - trivy-product-service
-      - trivy-inventory-service
       - trivy-payment-service
       - trivy-order-service
       - trivy-frontend
@@ -760,26 +817,18 @@ jobs:
             --data-urlencode "text=${MESSAGE}"
 
   # =========================================
-  # 8. GITOPS UPDATE ON DEV (AFTER CI & SCAN)
+  # 8. GITOPS UPDATE ON DEV (AFTER PUSH)
   # =========================================
   gitops-dev:
     name: GitOps Update (dev)
     needs:
       - detect-changes
-      - build-api-gateway
-      - build-user-service
-      - build-product-service
-      - build-inventory-service
-      - build-payment-service
-      - build-order-service
-      - build-frontend
-      - trivy-api-gateway
-      - trivy-user-service
-      - trivy-product-service
-      - trivy-inventory-service
-      - trivy-payment-service
-      - trivy-order-service
-      - trivy-frontend
+      - push-api-gateway
+      - push-user-service
+      - push-product-service
+      - push-payment-service
+      - push-order-service
+      - push-frontend
     if: |
       always() &&
       github.event_name == 'push' &&
@@ -792,7 +841,7 @@ jobs:
       group: gitops-${{ vars.GITOPS_BRANCH || 'main' }}-dev
       cancel-in-progress: false
     steps:
-      - name: Verify all build jobs succeeded
+      - name: Verify all push jobs succeeded
         env:
           NEEDS_JSON: ${{ toJson(needs) }}
         run: |
@@ -801,10 +850,10 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           failed = [
               k for k, v in needs.items()
-              if k.startswith("build-") and v.get("result") in ("failure", "cancelled")
+              if k.startswith("push-") and v.get("result") in ("failure", "cancelled")
           ]
           if failed:
-              print(f"Build failed/cancelled for: {failed}; skipping GitOps update for dev.")
+              print(f"Push failed/cancelled for: {failed}; skipping GitOps update for dev.")
               sys.exit(1)
           PY
 

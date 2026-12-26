@@ -5,7 +5,7 @@ WORKDIR /app
 
 # Copy package files trước để tận dụng cache
 COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline --no-audit --no-fund
 
 # Copy source code
 COPY . .
@@ -17,7 +17,7 @@ RUN npm run build
 FROM nginx:alpine3.23
 
 # Pull in latest security fixes from the Alpine repo
-RUN apk update && apk upgrade --no-cache
+RUN apk --no-cache upgrade
 
 # Copy static files từ builder
 COPY --from=builder /app/dist /usr/share/nginx/html

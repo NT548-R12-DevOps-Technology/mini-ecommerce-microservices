@@ -1,0 +1,49 @@
+name: Service Push Image (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        required: true
+        type: string
+      service_image:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+
+env:
+  DOCKERHUB_USER: tienphatng237
+  PROJECT: mini-ecommerce
+
+jobs:
+  push:
+    name: Push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Promote RC image to release tags
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
+          for attempt in 1 2 3 4; do
+            if docker buildx imagetools create \
+              -t "${IMAGE_BASE}:${{ inputs.image_tag }}" \
+              -t "${IMAGE_BASE}:latest" \
+              "${IMAGE_BASE}:${{ inputs.image_tag }}-rc"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "::error::Failed to promote ${IMAGE_BASE}:${{ inputs.image_tag }}-rc after 4 attempts."
+              exit 1
+            fi
+            SLEEP_SEC=$((attempt * 5))
+            echo "::warning::Attempt ${attempt} failed (possible Docker Hub 429 rate limit). Retrying in ${SLEEP_SEC}s..."
+            sleep "$SLEEP_SEC"
+          done
