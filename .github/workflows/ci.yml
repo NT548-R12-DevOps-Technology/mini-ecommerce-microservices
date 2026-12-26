@@ -933,7 +933,7 @@ jobs:
       - name: Checkout app repository (to resolve source image tag)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 30
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -947,22 +947,19 @@ jobs:
           SVCS: ${{ needs.detect-changes.outputs.services }}
         run: |
           set -euo pipefail
-          HEAD_TAG="$(git rev-parse --short=7 HEAD)"
-          PARENT2_TAG=""
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            PARENT2_TAG="$(git rev-parse --short=7 HEAD^2)"
-          fi
-
-          # Prefer HEAD tag if already pushed; otherwise use merged dev commit tag (HEAD^2), else fallback to latest.
           FIRST_IMG_SUFFIX="$(printf '%s' "$SVCS" | jq -r '.[0].image')"
           FIRST_IMAGE="${DOCKERHUB_USER}/${PROJECT}-${FIRST_IMG_SUFFIX}"
 
-          if docker manifest inspect "${FIRST_IMAGE}:${HEAD_TAG}" >/dev/null 2>&1; then
-            RESOLVED_TAG="${HEAD_TAG}"
-          elif [ -n "${PARENT2_TAG}" ] && docker manifest inspect "${FIRST_IMAGE}:${PARENT2_TAG}" >/dev/null 2>&1; then
-            RESOLVED_TAG="${PARENT2_TAG}"
-          else
-            echo "::warning::Tag ${HEAD_TAG} (and ${PARENT2_TAG:-none}) not found on Docker Hub; falling back to 'latest'."
+          RESOLVED_TAG=""
+          for CANDIDATE in $(git log -n 20 --format=%h HEAD); do
+            if docker manifest inspect "${FIRST_IMAGE}:${CANDIDATE}" >/dev/null 2>&1; then
+              RESOLVED_TAG="${CANDIDATE}"
+              break
+            fi
+          done
+
+          if [ -z "${RESOLVED_TAG}" ]; then
+            echo "::warning::No recent commit tag found on Docker Hub for ${FIRST_IMAGE}; falling back to 'latest'."
             RESOLVED_TAG="latest"
           fi
 
