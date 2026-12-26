@@ -1058,5 +1058,5 @@ jobs:
             "https://api.telegram.org/bot${GHA_TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${GHA_TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${MESSAGE}"
-#   d e m o   f u l l   C I    
- 
+#
+# demo full CI
