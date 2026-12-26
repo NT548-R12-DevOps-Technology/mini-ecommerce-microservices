@@ -10,3 +10,4 @@ public class ProductServiceApplication {
         SpringApplication.run(ProductServiceApplication.class, args);
     }
 }
+// zero-downtime demo 20261226102432
