@@ -105,13 +105,7 @@ func waitForConfig(maxAttempts int, delay time.Duration) (*config.Config, error)
 	return nil, err
 }
 
-func runMigrations() {
-	cfg, err := waitForConfig(10, 2*time.Second)
-	if err != nil {
-		log.Fatalf("Cannot connect to database after retries: %v", err)
-	}
-	defer cfg.DB.Close()
-
+func applyMigrations(cfg *config.Config) {
 	migrationsDir := getEnv("MIGRATIONS_DIR", filepath.Join("/app", "migrations"))
 	log.Printf("Running database migrations from %s", migrationsDir)
 
@@ -123,6 +117,16 @@ func runMigrations() {
 	log.Println("Database migrations completed successfully")
 }
 
+func runMigrations() {
+	cfg, err := waitForConfig(10, 2*time.Second)
+	if err != nil {
+		log.Fatalf("Cannot connect to database after retries: %v", err)
+	}
+	defer cfg.DB.Close()
+
+	applyMigrations(cfg)
+}
+
 func runServer() {
 	shutdown := initTracer()
 	defer shutdown()
@@ -132,6 +136,8 @@ func runServer() {
 		log.Fatalf("Cannot connect to database after retries: %v", err)
 	}
 	defer cfg.DB.Close()
+
+	applyMigrations(cfg)
 
 	// =========================
 	// INIT DEPENDENCIES

@@ -26,7 +26,7 @@ on:
         type: boolean
 
 env:
-  HARBOR_REGISTRY: "100.56.28.44"
+  HARBOR_REGISTRY: "50.17.236.186"
   PROJECT: mini-ecommerce
 
 jobs:
