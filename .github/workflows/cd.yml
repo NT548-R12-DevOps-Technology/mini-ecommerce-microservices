@@ -1,3 +1,4 @@
+# Manual GitOps deploy/rollback: updates image tags directly in kubernetes-hub overlays/{dev,staging,prod}.
 name: CD GitOps Deploy (Manual)
 
 on:
@@ -37,7 +38,7 @@ on:
         type: string
 
 env:
-  DOCKERHUB_USER: tienphatng237
+  HARBOR_REGISTRY: "100.56.28.44"
   PROJECT: mini-ecommerce
   GITOPS_REPO: NT548-R12-DevOps-Technology/kubernetes-hub
 
@@ -99,14 +100,19 @@ jobs:
 
           target_service = os.environ["TARGET_SERVICE"]
           services = ALL_IMAGES if target_service == "all" else [target_service]
-          dockerhub_user = os.environ["DOCKERHUB_USER"]
+          harbor_registry = os.environ["HARBOR_REGISTRY"]
           project = os.environ["PROJECT"]
           image_tag = os.environ["IMAGE_TAG"]
           kustomization_path = os.environ["KUSTOMIZATION_PATH"]
 
           for image in services:
-              image_name = f"{dockerhub_user}/{project}-{image}"
-              expr = f'.images[] |= (select(.name == "{image_name}").newTag = "{image_tag}")'
+              target_image = f"{harbor_registry}/{project}/{image}"
+              legacy_image = f"tienphatng237/{project}-{image}"
+              internal_image = f"10.19.1.10/{project}/{image}"
+              expr = (
+                  f'.images[] |= (select(.name == "{target_image}" or .name == "{internal_image}" or .name == "{legacy_image}") '
+                  f'| .newName = "{target_image}" | .newTag = "{image_tag}")'
+              )
               subprocess.run(
                   ["yq", "e", "-i", expr, kustomization_path],
                   check=True,

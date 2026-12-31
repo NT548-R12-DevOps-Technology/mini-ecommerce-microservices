@@ -1,3 +1,4 @@
+# Reusable Phase 1 job: native unit tests + Docker Buildx (GHA cache & mirror.gcr.io) -> pushes :<sha>-rc for Trivy.
 name: Service Build & Test (Reusable)
 
 on:
@@ -7,10 +8,12 @@ on:
         required: true
         type: string
       service_dir:
-        required: true
+        required: false
+        default: ""
         type: string
       service_image:
-        required: true
+        required: false
+        default: ""
         type: string
       service_type:
         required: true
@@ -23,7 +26,7 @@ on:
         type: boolean
 
 env:
-  DOCKERHUB_USER: tienphatng237
+  HARBOR_REGISTRY: "100.56.28.44"
   PROJECT: mini-ecommerce
 
 jobs:
@@ -41,14 +44,14 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
+          cache-dependency-path: ${{ inputs.service_dir || inputs.service_name }}/pom.xml
 
       - name: Setup Go
         if: inputs.service_type == 'go'
         uses: actions/setup-go@v5
         with:
-          go-version-file: ${{ inputs.service_dir }}/go.mod
-          cache-dependency-path: ${{ inputs.service_dir }}/go.sum
+          go-version-file: ${{ inputs.service_dir || inputs.service_name }}/go.mod
+          cache-dependency-path: ${{ inputs.service_dir || inputs.service_name }}/go.sum
 
       - name: Setup Node.js 20
         if: inputs.service_type == 'node'
@@ -56,10 +59,10 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: ${{ inputs.service_dir }}/package-lock.json
+          cache-dependency-path: ${{ inputs.service_dir || inputs.service_name }}/package-lock.json
 
       - name: Run unit tests / build check (${{ inputs.service_name }})
-        working-directory: ${{ inputs.service_dir }}
+        working-directory: ${{ inputs.service_dir || inputs.service_name }}
         run: |
           set -euo pipefail
           case "${{ inputs.service_type }}" in
@@ -72,25 +75,39 @@ jobs:
               ;;
           esac
 
+      - name: Trust Harbor CA certificate
+        env:
+          HARBOR_CA_CERT: ${{ secrets.HARBOR_CA_CERT }}
+        run: |
+          if [ -n "${HARBOR_CA_CERT:-}" ]; then
+            sudo mkdir -p "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}"
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}/ca.crt" > /dev/null
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee /usr/local/share/ca-certificates/harbor-ca.crt > /dev/null
+            sudo update-ca-certificates
+          fi
+
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
         with:
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
+            [registry."${{ env.HARBOR_REGISTRY }}"]
+              ca = ["/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}/ca.crt"]
 
-      - name: Login to Docker Hub
+      - name: Login to Harbor
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ${{ env.HARBOR_REGISTRY }}
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
 
       - name: Build and push RC Docker image (for Trivy scan)
         uses: docker/build-push-action@v6
         with:
-          context: ./${{ inputs.service_dir }}
+          context: ./${{ inputs.service_dir || inputs.service_name }}
           push: ${{ !inputs.is_pr }}
           tags: |
-            ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}-rc
+            ${{ env.HARBOR_REGISTRY }}/${{ env.PROJECT }}/${{ inputs.service_image || inputs.service_name }}:${{ inputs.image_tag }}-rc
           cache-from: type=gha,scope=${{ inputs.service_name }}
           cache-to: type=gha,mode=min,scope=${{ inputs.service_name }}

@@ -1,3 +1,4 @@
+# Reusable Phase 2 job: SAST via SonarCloud CLI with cached analyzer plugins (~/.sonar/cache).
 name: Service SonarCloud Scan (Reusable)
 
 on:
@@ -7,7 +8,8 @@ on:
         required: true
         type: string
       service_dir:
-        required: true
+        required: false
+        default: ""
         type: string
       service_type:
         required: true
@@ -42,7 +44,7 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-          cache-dependency-path: ${{ inputs.service_dir }}/pom.xml
+          cache-dependency-path: ${{ inputs.service_dir || inputs.service_name }}/pom.xml
 
       - name: SonarCloud Analysis
         continue-on-error: true
@@ -56,10 +58,10 @@ jobs:
             exit 0
           fi
 
-          PROJECT_KEY="${SONAR_ORG}_${{ env.PROJECT }}-${{ inputs.service_dir }}"
+          PROJECT_KEY="${SONAR_ORG}_${{ env.PROJECT }}-${{ inputs.service_dir || inputs.service_name }}"
           JAVA_BINARIES_ARG=""
           if [ "${{ inputs.service_type }}" = "maven" ]; then
-            (cd "${{ inputs.service_dir }}" && mvn -B compile -DskipTests -q)
+            (cd "${{ inputs.service_dir || inputs.service_name }}" && mvn -B compile -DskipTests -q)
             JAVA_BINARIES_ARG="-Dsonar.java.binaries=target/classes"
           fi
 
@@ -68,12 +70,12 @@ jobs:
             -e SONAR_TOKEN \
             -e SONAR_USER_HOME=/tmp/.sonar \
             -v "$HOME/.sonar:/tmp/.sonar" \
-            -v "$PWD/${{ inputs.service_dir }}:/usr/src" \
+            -v "$PWD/${{ inputs.service_dir || inputs.service_name }}:/usr/src" \
             sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1 \
             -Dsonar.host.url="https://sonarcloud.io" \
             -Dsonar.organization="${SONAR_ORG}" \
             -Dsonar.projectKey="${PROJECT_KEY}" \
-            -Dsonar.projectName="${{ env.PROJECT }}-${{ inputs.service_dir }}" \
+            -Dsonar.projectName="${{ env.PROJECT }}-${{ inputs.service_dir || inputs.service_name }}" \
             -Dsonar.projectVersion="${{ inputs.image_tag }}" \
             -Dsonar.sources=. \
             -Dsonar.sourceEncoding=UTF-8 \

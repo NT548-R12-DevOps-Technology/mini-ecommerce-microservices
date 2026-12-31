@@ -1,3 +1,4 @@
+# Reusable Phase 2 job: Trivy filesystem scan + container image scan against :<sha>-rc.
 name: Service Trivy Scan (Reusable)
 
 on:
@@ -7,10 +8,12 @@ on:
         required: true
         type: string
       service_dir:
-        required: true
+        required: false
+        default: ""
         type: string
       service_image:
-        required: true
+        required: false
+        default: ""
         type: string
       image_tag:
         required: true
@@ -20,7 +23,7 @@ on:
         type: boolean
 
 env:
-  DOCKERHUB_USER: tienphatng237
+  HARBOR_REGISTRY: "100.56.28.44"
   PROJECT: mini-ecommerce
   TRIVY_SEVERITY: HIGH,CRITICAL
   TRIVY_SOURCE_SEVERITY: MEDIUM,HIGH,CRITICAL
@@ -41,7 +44,7 @@ jobs:
         uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: fs
-          scan-ref: ./${{ inputs.service_dir }}
+          scan-ref: ./${{ inputs.service_dir || inputs.service_name }}
           scanners: vuln
           severity: ${{ env.TRIVY_SOURCE_SEVERITY }}
           ignore-unfixed: true
@@ -50,12 +53,25 @@ jobs:
           format: json
           output: reports/trivy/${{ inputs.service_name }}-source.json
 
-      - name: Login to Docker Hub (for Trivy image scan)
+      - name: Trust Harbor CA certificate
+        if: ${{ !inputs.is_pr }}
+        env:
+          HARBOR_CA_CERT: ${{ secrets.HARBOR_CA_CERT }}
+        run: |
+          if [ -n "${HARBOR_CA_CERT:-}" ]; then
+            sudo mkdir -p "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}"
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}/ca.crt" > /dev/null
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee /usr/local/share/ca-certificates/harbor-ca.crt > /dev/null
+            sudo update-ca-certificates
+          fi
+
+      - name: Login to Harbor (for Trivy image scan)
         if: ${{ !inputs.is_pr }}
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ${{ env.HARBOR_REGISTRY }}
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
 
       - name: Trivy Image Scan
         if: ${{ !inputs.is_pr }}
@@ -63,7 +79,7 @@ jobs:
         uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: image
-          image-ref: ${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}:${{ inputs.image_tag }}-rc
+          image-ref: ${{ env.HARBOR_REGISTRY }}/${{ env.PROJECT }}/${{ inputs.service_image || inputs.service_name }}:${{ inputs.image_tag }}-rc
           scanners: vuln
           severity: ${{ env.TRIVY_SEVERITY }}
           ignore-unfixed: true

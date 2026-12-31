@@ -1,3 +1,4 @@
+# Reusable Phase 3 job: promotes verified :<sha>-rc image to :<sha> and :latest with 429 retry backoff.
 name: Service Push Image (Reusable)
 
 on:
@@ -7,14 +8,15 @@ on:
         required: true
         type: string
       service_image:
-        required: true
+        required: false
+        default: ""
         type: string
       image_tag:
         required: true
         type: string
 
 env:
-  DOCKERHUB_USER: tienphatng237
+  HARBOR_REGISTRY: "100.56.28.44"
   PROJECT: mini-ecommerce
 
 jobs:
@@ -22,16 +24,35 @@ jobs:
     name: Push
     runs-on: ubuntu-latest
     steps:
-      - name: Login to Docker Hub
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - name: Trust Harbor CA certificate
+        env:
+          HARBOR_CA_CERT: ${{ secrets.HARBOR_CA_CERT }}
+        run: |
+          if [ -n "${HARBOR_CA_CERT:-}" ]; then
+            sudo mkdir -p "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}"
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee "/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}/ca.crt" > /dev/null
+            printf '%s\n' "$HARBOR_CA_CERT" | sudo tee /usr/local/share/ca-certificates/harbor-ca.crt > /dev/null
+            sudo update-ca-certificates
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          buildkitd-config-inline: |
+            [registry."${{ env.HARBOR_REGISTRY }}"]
+              ca = ["/etc/docker/certs.d/${{ env.HARBOR_REGISTRY }}/ca.crt"]
+
+      - name: Login to Harbor
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.HARBOR_REGISTRY }}
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
 
       - name: Promote RC image to release tags
         run: |
           set -euo pipefail
-          IMAGE_BASE="${{ env.DOCKERHUB_USER }}/${{ env.PROJECT }}-${{ inputs.service_image }}"
+          IMAGE_BASE="${{ env.HARBOR_REGISTRY }}/${{ env.PROJECT }}/${{ inputs.service_image || inputs.service_name }}"
           for attempt in 1 2 3 4; do
             if docker buildx imagetools create \
               -t "${IMAGE_BASE}:${{ inputs.image_tag }}" \
@@ -44,6 +65,6 @@ jobs:
               exit 1
             fi
             SLEEP_SEC=$((attempt * 5))
-            echo "::warning::Attempt ${attempt} failed (possible Docker Hub 429 rate limit). Retrying in ${SLEEP_SEC}s..."
+            echo "::warning::Attempt ${attempt} failed. Retrying in ${SLEEP_SEC}s..."
             sleep "$SLEEP_SEC"
           done
